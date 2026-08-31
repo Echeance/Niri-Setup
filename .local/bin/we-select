@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Liste les wallpapers Wallpaper Engine souscrits (Steam Workshop) via rofi,
+# avec preview miniature, et enregistre l'ID choisi pour un lancement automatique.
+
+set -euo pipefail
+
+WORKSHOP_DIR="$HOME/.local/share/Steam/steamapps/workshop/content/431960"
+CONFIG_DIR="$HOME/.config/wallpaperengine"
+CONFIG_FILE="$CONFIG_DIR/current"
+
+mkdir -p "$CONFIG_DIR"
+
+if [ ! -d "$WORKSHOP_DIR" ]; then
+    notify-send "Wallpaper Engine" "Dossier Workshop introuvable : $WORKSHOP_DIR"
+    exit 1
+fi
+
+# Construit les entrées rofi au format "Titre\0icon\x1f/chemin/preview.jpg"
+build_entries() {
+    for dir in "$WORKSHOP_DIR"/*/; do
+        id="$(basename "$dir")"
+        project="${dir}project.json"
+
+        title=""
+        preview_name=""
+        if [ -f "$project" ]; then
+            title="$(grep -oP '"title"\s*:\s*"\K[^"]+' "$project" 2>/dev/null || true)"
+            preview_name="$(grep -oP '"preview"\s*:\s*"\K[^"]+' "$project" 2>/dev/null || true)"
+        fi
+        title="${title:-Sans titre}"
+
+        # Cherche le fichier preview : d'abord celui déclaré dans project.json,
+        # sinon on tente les noms courants
+        preview_path=""
+        if [ -n "$preview_name" ] && [ -f "${dir}${preview_name}" ]; then
+            preview_path="${dir}${preview_name}"
+        else
+            for candidate in preview.jpg preview.png preview.gif thumbnail.jpg; do
+                if [ -f "${dir}${candidate}" ]; then
+                    preview_path="${dir}${candidate}"
+                    break
+                fi
+            done
+        fi
+
+        # Format rofi -show-icons : "texte affiché\0icon\x1fchemin_icone"
+        if [ -n "$preview_path" ]; then
+            printf '%s (%s)\0icon\x1f%s\n' "$title" "$id" "$preview_path"
+        else
+            printf '%s (%s)\n' "$title" "$id"
+        fi
+    done
+}
+
+choice="$(build_entries | rofi -dmenu -i -show-icons -config "$HOME/.config/rofi/bgselector.rasi" -p "Choisir un fond Wallpaper Engine")"
+
+if [ -z "$choice" ]; then
+    exit 0
+fi
+
+# Extrait l'ID entre parenthèses à la fin de la ligne choisie
+id="$(echo "$choice" | grep -oP '\((\d+)\)$' | tr -d '()')"
+
+if [ -z "$id" ]; then
+    notify-send "Wallpaper Engine" "Impossible d'extraire l'ID du fond choisi"
+    exit 1
+fi
+
+echo "$id" > "$CONFIG_FILE"
+notify-send "Wallpaper Engine" "Fond enregistré : $choice"
+
+# Lance immédiatement le nouveau fond (sans attendre le prochain redémarrage)
+pkill -f linux-wallpaperengine 2>/dev/null || true
+setsid linux-wallpaperengine --screen-root DP-2 --bg "$id" >/dev/null 2>&1 &

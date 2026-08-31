@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Relance au démarrage de niri le fond Wallpaper Engine précédemment choisi via we-select.
+
+set -euo pipefail
+
+CONFIG_FILE="$HOME/.config/wallpaperengine/current"
+
+if [ ! -f "$CONFIG_FILE" ]; then
+    exit 0
+fi
+
+id="$(cat "$CONFIG_FILE")"
+
+if [ -z "$id" ]; then
+    exit 0
+fi
+
+exec linux-wallpaperengine --screen-root DP-2 --bg "$id"

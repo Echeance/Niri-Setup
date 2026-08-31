@@ -1,0 +1,123 @@
+$ink: #f5ecd8;
+$glow: #e9d9a0;
+$blossom: #e3c9d6;
+$leaf: #a8c497;
+$ember: #d98a7a;
+
+window,
+window.background,
+.eww-window {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+box,
+box.background {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+label {
+  background-color: transparent;
+}
+
+/* ---- Halo lunaire ---- */
+.moon-halo {
+  min-width: 480px;
+  min-height: 480px;
+  border-radius: 50%;
+  background-image: radial-gradient(
+    circle,
+    rgba(233, 217, 160, 0.14) 0%,
+    rgba(233, 217, 160, 0.05) 45%,
+    rgba(233, 217, 160, 0) 68%
+  );
+  box-shadow: 0 0 180px 60px rgba(233, 217, 160, 0.035);
+}
+
+moon-core {
+  min-width: 260px;
+  min-height: 260px;
+  border-radius: 50%;
+  background-image: radial-gradient(
+    circle,
+    rgba(245, 236, 216, 0.10) 0%,
+    rgba(245, 236, 216, 0.03) 55%,
+    rgba(245, 236, 216, 0) 75%
+  );
+}
+
+.clock-content {
+  min-width: 320px;
+}
+
+.clock-time {
+  font-family: "Cormorant Garamond", "EB Garamond", serif;
+  font-weight: 300;
+  font-size: 62px;
+  color: $ink;
+  letter-spacing: 1.5px;
+}
+
+.clock-date {
+  font-family: "Inter", sans-serif;
+  font-weight: 300;
+  font-size: 15px;
+  color: $blossom;
+  letter-spacing: 1.5px;
+  margin-top: 6px;
+}
+
+/* ---- Batterie ---- */
+.battery-pill {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 999px;
+  padding: 8px 14px;
+}
+
+.battery-glyph {
+  font-family: "Inter", sans-serif;
+  font-size: 13px;
+  margin-right: 8px;
+}
+.battery-glyph.ok  { color: $leaf; }
+.battery-glyph.low { color: $ember; }
+
+.battery-pct {
+  font-family: "Inter", sans-serif;
+  font-weight: 400;
+  font-size: 13px;
+  color: $ink;
+  margin-right: 10px;
+}
+
+.battery-track {
+  min-width: 48px;
+  min-height: 6px;
+  background-color: rgba(255, 255, 255, 0.10);
+  border-radius: 999px;
+}
+
+.battery-fill {
+  min-height: 6px;
+  border-radius: 999px;
+}
+.battery-fill.ok  { background-color: $leaf; }
+.battery-fill.low { background-color: $ember; }
+
+.battery-sep {
+  min-width: 1px;
+  min-height: 14px;
+  background-color: rgba(255, 255, 255, 0.12);
+  margin: 0 10px;
+}
+
+.battery-entry {
+  padding: 0;
+}

@@ -1,0 +1,44 @@
+;; ---- Source batterie : adapte le chemin si besoin ----
+(defpoll battery_pct :interval "30s"
+  "cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || cat /sys/class/power_supply/corsair-void-*-battery/capacity 2>/dev/null || echo '0'")
+
+(defpoll mouse_battery :interval "30s"
+  "level=$(cat /sys/bus/hid/drivers/razermouse/0003:1532:00B7.0007/charge_level 2>/dev/null); if [ -n \"$level\" ]; then echo $((level * 100 / 255)); else echo '?'; fi")
+
+;; ---- Clock : la lune ----
+(defwidget clock []
+  (overlay
+    (box :class "moon-halo")
+    (box :class "moon-core" :halign "center" :valign "center")
+    (box :orientation "v" :halign "center" :valign "center" :class "clock-content"
+      (label :class "clock-time" :text "${formattime(EWW_TIME, "%H:%M")}" :limit-width -1)
+      (label :class "clock-date" :text "${formattime(EWW_TIME, "%A %d %B")}" :limit-width -1))))
+
+(defwindow clock
+  :monitor 0
+  :namespace "eww-clock"
+  :geometry (geometry :width "480px" :height "480px" :anchor "center")
+  :stacking "bottom"
+  :exclusive false
+  :focusable false
+  (clock))
+
+;; ---- Battery : discrète, capsule verre ----
+(defwidget battery []
+  (box :class "battery-pill" :orientation "h" :space-evenly false :valign "start"
+    (box :class "battery-entry" :orientation "h" :space-evenly false
+      (label :class "battery-glyph ${battery_pct < 20 ? "low" : "ok"}" :text "●")
+      (label :class "battery-pct" :text "${battery_pct}%"))
+    (box :class "battery-sep")
+    (box :class "battery-entry" :orientation "h" :space-evenly false
+      (label :class "battery-glyph ${mouse_battery < 20 ? "low" : "ok"}" :text "●")
+      (label :class "battery-pct" :text "${mouse_battery}%"))))
+
+(defwindow battery
+  :monitor 0
+  :namespace "eww-battery"
+  :geometry (geometry :x "24px" :y "24px" :width "170px" :height "40px" :anchor "top right")
+  :stacking "bottom"
+  :exclusive false
+  :focusable false
+  (battery))
