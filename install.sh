@@ -129,7 +129,7 @@ if (( ! DRY_RUN )); then
 fi
 ok "chemins de niri adaptés à $HOME"
 
-run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output}
+run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto}
 ok "scripts rendus exécutables"
 
 # kitty : garder le kitty.conf existant, y ajouter la palette Braise

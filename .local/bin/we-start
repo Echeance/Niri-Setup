@@ -21,6 +21,12 @@ if [ -z "$id" ]; then
     exit 0
 fi
 
+# Régler d'abord l'écran sur sa fréquence maximale : changer de mode après
+# coup fermerait la surface du fond d'écran.
+if [ -n "$("$HOME/.local/bin/display-auto" 2>/dev/null)" ]; then
+    sleep 1
+fi
+
 # Détecte la sortie physique actuelle (le port DP peut changer).
 root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"
 if [ -n "$root" ]; then

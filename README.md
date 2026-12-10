@@ -32,7 +32,7 @@ The script:
 | Part | Files |
 |---|---|
 | Compositor | `.config/niri/config.kdl`: animations (springs, "pop" window open/close), shadows, no gaps |
-| Animated wallpaper | `.local/bin/we-start`, `we-select` (Mod+B), `we-watch`, `wallpaper-output` |
+| Monitors and animated wallpaper | `.local/bin/display-auto`, `we-start`, `we-select` (Mod+B), `we-watch`, `wallpaper-output` |
 | Widgets and menus | `.config/eww`, `.config/rofi`, `.local/bin/appdrawer` (Mod+D), `powermenu` (Mod+P), `volumeosd` |
 | Shell | `.config/fish` (theme, abbreviations, fzf functions; type `aide`), `.config/starship.toml` |
 | Terminal | `.config/kitty/custom.conf`: Braise palette, transparency, tuned for 240 Hz |
@@ -60,9 +60,13 @@ The script:
 | Cornflower | `#8fb4f0` |
 | Coral (errors) | `#f08a9a` |
 
-## Personal settings to adjust
+## Adapts to the machine
 
-- `output "DP-1"` in `config.kdl`: resolution and refresh rate (1920×1080 @ 240 Hz).
-- `debug { render-drm-device "/dev/dri/card1" }`: the GPU niri renders on. Check `ls -l /dev/dri/by-path/` on another machine.
-- `eww.yuck`: the battery widget reads a Razer mouse at a specific path.
-- Personal shell settings go in `~/.config/fish/local.fish`, which the installer never overwrites.
+Nothing hardware-specific is hardcoded:
+
+- **Monitors**: `display-auto` sets each monitor to its native resolution at the highest refresh rate it offers. It runs when niri starts, when a monitor is reconnected, and when the niri config is reloaded. To force a mode, add an `output` block to `config.kdl` (there is an example in a comment).
+- **GPU**: niri picks the primary GPU itself.
+- **Wallpaper**: the output is detected automatically (`wallpaper-output`).
+- **Mouse battery (eww)**: read from whichever Razer mouse is connected, wherever the kernel puts it.
+
+Personal shell settings go in `~/.config/fish/local.fish`, which the installer never overwrites.

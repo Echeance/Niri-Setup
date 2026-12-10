@@ -3,7 +3,7 @@
   "cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || cat /sys/class/power_supply/corsair-void-*-battery/capacity 2>/dev/null || echo '0'")
 
 (defpoll mouse_battery :interval "30s"
-  "level=$(cat /sys/bus/hid/drivers/razermouse/0003:1532:00B7.0008/charge_level 2>/dev/null); if [ -n \"$level\" ]; then echo $((level * 100 / 255)); else echo '?'; fi")
+  "level=$(cat /sys/bus/hid/drivers/razermouse/*/charge_level 2>/dev/null | head -n1); if [ -n \"$level\" ]; then echo $((level * 100 / 255)); else echo '?'; fi")
 
 ;; ---- Clock : la lune ----
 (defwidget clock []

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Règle chaque écran allumé sur sa résolution native, à la fréquence la plus
+# haute qu'il propose. Rien n'est écrit en dur : ça suit l'écran branché.
+# Lancé au démarrage de niri et par we-watch quand un écran est rebranché.
+
+set -uo pipefail
+
+if [ -z "${NIRI_SOCKET:-}" ]; then
+    for s in "/run/user/$(id -u)"/niri.wayland-*.sock; do
+        [ -S "$s" ] && { export NIRI_SOCKET="$s"; break; }
+    done
+fi
+
+niri msg --json outputs 2>/dev/null | jq -r '
+  .[] | select(.current_mode != null) | . as $o
+  # Résolution native = mode « préféré » de l écran, sinon la plus grande
+  | ([$o.modes[] | select(.is_preferred)][0] // ($o.modes | max_by(.width * .height))) as $native
+  | ([$o.modes[] | select(.width == $native.width and .height == $native.height)] | max_by(.refresh_rate)) as $best
+  | ($o.modes[$o.current_mode]) as $cur
+  | select($cur.width != $best.width or $cur.height != $best.height or $cur.refresh_rate != $best.refresh_rate)
+  | "\($o.name) \($best.width)x\($best.height)@\($best.refresh_rate / 1000)"
+' | while read -r name mode; do
+    niri msg output "$name" mode "$mode" && echo "$name → $mode"
+done

@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
-# Surveille le branchement/débranchement des écrans (événements DRM de udev).
-# Quand l'écran est éteint puis rallumé, niri ferme la surface du fond
-# d'écran : on relance alors Wallpaper Engine sur la sortie retrouvée.
+# Surveille l'affichage et garde tout en ordre :
+#  - écran éteint puis rallumé (événements DRM de udev) : niri remet l'écran
+#    en mode par défaut et ferme la surface du fond d'écran → on règle la
+#    fréquence au maximum (display-auto) et on relance Wallpaper Engine ;
+#  - config niri rechargée (événement ConfigLoaded) : niri réapplique le mode
+#    par défaut de l'écran → on relance display-auto.
 
 set -uo pipefail
+BIN="$HOME/.local/bin"
 
-relaunch() {
-    # Attendre que niri ait réinstallé la sortie
-    for _ in $(seq 1 20); do
-        "$HOME/.local/bin/wallpaper-output" >/dev/null 2>&1 && break
-        sleep 0.5
+if [ -z "${NIRI_SOCKET:-}" ]; then
+    for s in "/run/user/$(id -u)"/niri.wayland-*.sock; do
+        [ -S "$s" ] && { export NIRI_SOCKET="$s"; break; }
     done
+fi
+
+relaunch_wallpaper() {
+    # Un seul relancement à la fois, même si udev et niri signalent ensemble
+    local stamp="${XDG_RUNTIME_DIR:-/tmp}/we-watch.last" now
+    now=$(date +%s)
+    if [ -f "$stamp" ] && [ $((now - $(cat "$stamp"))) -lt 4 ]; then return; fi
+    echo "$now" > "$stamp"
     pkill -x linux-wallpaper 2>/dev/null
     # Après un débranchement, l'ancien processus peut rester bloqué : on insiste
     for _ in 1 2 3 4; do
@@ -19,9 +29,36 @@ relaunch() {
     done
     pkill -KILL -x linux-wallpaper 2>/dev/null
     sleep 0.3
-    setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &
+    setsid "$BIN/we-start" >/dev/null 2>&1 < /dev/null &
 }
 
+on_hotplug() {
+    # Attendre que niri ait réinstallé la sortie
+    for _ in $(seq 1 20); do
+        "$BIN/wallpaper-output" >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    "$BIN/display-auto" >/dev/null 2>&1
+    relaunch_wallpaper
+}
+
+# Rechargement de la config niri
+(
+    niri msg --json event-stream 2>/dev/null | while read -r ev; do
+        case "$ev" in
+            *'"ConfigLoaded"'*)
+                sleep 0.3
+                # Un changement de mode ferme la surface du fond d'écran
+                if [ -n "$("$BIN/display-auto" 2>/dev/null)" ]; then
+                    sleep 1
+                    relaunch_wallpaper
+                fi
+                ;;
+        esac
+    done
+) &
+
+# Branchement / débranchement d'écran
 last=""
 udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while read -r line; do
     case "$line" in
@@ -31,7 +68,7 @@ udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while read -r line; d
             if [ -z "$last" ] || [ $((now - last)) -ge 3 ]; then
                 last=$now
                 sleep 1.5
-                relaunch
+                on_hotplug
             fi
             ;;
     esac
