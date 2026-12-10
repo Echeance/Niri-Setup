@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Surveille le branchement/débranchement des écrans (événements DRM de udev).
+# Quand l'écran est éteint puis rallumé, niri ferme la surface du fond
+# d'écran : on relance alors Wallpaper Engine sur la sortie retrouvée.
+
+set -uo pipefail
+
+relaunch() {
+    # Attendre que niri ait réinstallé la sortie
+    for _ in $(seq 1 20); do
+        "$HOME/.local/bin/wallpaper-output" >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    pkill -x linux-wallpaper 2>/dev/null
+    # Après un débranchement, l'ancien processus peut rester bloqué : on insiste
+    for _ in 1 2 3 4; do
+        pgrep -x linux-wallpaper >/dev/null || break
+        sleep 0.5
+    done
+    pkill -KILL -x linux-wallpaper 2>/dev/null
+    sleep 0.3
+    setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &
+}
+
+last=""
+udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while read -r line; do
+    case "$line" in
+        *" change "*|*" add "*)
+            now=$(date +%s)
+            # Un même rallumage produit plusieurs événements : un seul relancement
+            if [ -z "$last" ] || [ $((now - last)) -ge 3 ]; then
+                last=$now
+                sleep 1.5
+                relaunch
+            fi
+            ;;
+    esac
+done

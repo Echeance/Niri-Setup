@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Affiche le nom de la première sortie physique de niri (ex: DP-1),
+# pour que le fond d'écran suive le port DP réellement branché.
+
+uid="$(id -u)"
+sock=""
+for s in "/run/user/${uid}"/niri.wayland-*.sock; do
+    if [ -S "$s" ]; then
+        sock="$s"
+        break
+    fi
+done
+
+if [ -z "$sock" ]; then
+    exit 1
+fi
+
+NIRI_SOCKET="$sock" niri msg outputs 2>/dev/null |
+    awk '/^Output/ { name=$NF; gsub(/[()]/, "", name); if (name !~ /^Virtual/) { print name; exit } }'

@@ -1,0 +1,143 @@
+# Braise — prompt Starship
+"$schema" = 'https://starship.rs/config-schema.json'
+
+palette = 'braise'
+add_newline = true
+command_timeout = 800
+
+format = """
+[╭─](faint)$os$directory$git_branch$git_status$git_state\
+$python$nodejs$rust$golang$java$c$lua$package$container$sudo
+[╰─](faint)$character"""
+right_format = "$cmd_duration$status$jobs$time"
+
+[palettes.braise]
+text   = '#ece6f2'
+sub    = '#c4bdd0'
+muted  = '#8e879c'
+faint  = '#5d576b'
+amber  = '#f0b27a'
+sage   = '#9fd4a8'
+lagoon = '#7ccfc4'
+lav    = '#b8a4f0'
+honey  = '#ecd58a'
+blue   = '#8fb4f0'
+coral  = '#f08a9a'
+
+[os]
+disabled = false
+style = 'fg:lav'
+format = '[$symbol]($style) '
+[os.symbols]
+Arch = '󰣇'
+CachyOS = '󰣇'
+Linux = ''
+
+[directory]
+style = 'bold fg:amber'
+read_only = ' 󰌾'
+read_only_style = 'fg:coral'
+truncation_length = 4
+truncation_symbol = '…/'
+truncate_to_repo = false
+home_symbol = '~'
+format = '[$path]($style)[$read_only]($read_only_style) '
+[directory.substitutions]
+'Documents' = '󰈙 Documents'
+'Downloads' = ' Downloads'
+'Téléchargements' = ' Téléchargements'
+'Pictures' = ' Pictures'
+'.config' = ' .config'
+
+[git_branch]
+symbol = ' '
+style = 'fg:lav'
+format = '[on](faint) [$symbol$branch(:$remote_branch)]($style) '
+
+[git_status]
+style = 'fg:honey'
+format = '([$all_status$ahead_behind]($style) )'
+conflicted = '≠$count '
+ahead = '⇡$count '
+behind = '⇣$count '
+diverged = '⇕⇡$ahead_count⇣$behind_count '
+untracked = '?$count '
+stashed = '≡ '
+modified = '!$count '
+staged = '[+$count ](fg:sage)'
+renamed = '»$count '
+deleted = '[✘$count ](fg:coral)'
+
+[git_state]
+style = 'bold fg:coral'
+
+[python]
+symbol = ' '
+style = 'fg:honey'
+format = '[via](faint) [$symbol$version( \($virtualenv\))]($style) '
+[nodejs]
+symbol = ' '
+style = 'fg:sage'
+format = '[via](faint) [$symbol$version]($style) '
+[rust]
+symbol = ' '
+style = 'fg:coral'
+format = '[via](faint) [$symbol$version]($style) '
+[golang]
+symbol = ' '
+style = 'fg:amber'
+format = '[via](faint) [$symbol$version]($style) '
+[java]
+symbol = ' '
+style = 'fg:coral'
+format = '[via](faint) [$symbol$version]($style) '
+[c]
+symbol = ' '
+style = 'fg:lagoon'
+format = '[via](faint) [$symbol$version]($style) '
+[lua]
+symbol = ' '
+style = 'fg:amber'
+format = '[via](faint) [$symbol$version]($style) '
+[package]
+symbol = '󰏗 '
+style = 'fg:muted'
+format = '[$symbol$version]($style) '
+[container]
+style = 'fg:lagoon'
+format = '[⬢ $name]($style) '
+[sudo]
+disabled = false
+symbol = '󰌋 '
+style = 'fg:honey'
+format = '[$symbol]($style)'
+
+[character]
+success_symbol = '[❯](bold fg:amber)'
+error_symbol = '[❯](bold fg:coral)'
+vimcmd_symbol = '[❮](bold fg:sage)'
+
+[cmd_duration]
+min_time = 2000
+style = 'fg:honey'
+format = '[󱦟 $duration]($style) '
+show_notifications = true
+min_time_to_notify = 30000
+
+[status]
+disabled = false
+symbol = '✘ '
+style = 'fg:coral'
+format = '[$symbol$common_meaning$signal_name$maybe_int]($style) '
+map_symbol = true
+
+[jobs]
+symbol = '󰜎 '
+style = 'fg:lagoon'
+format = '[$symbol$number]($style) '
+
+[time]
+disabled = false
+style = 'fg:faint'
+time_format = '%H:%M'
+format = '[$time]($style)'

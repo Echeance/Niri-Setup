@@ -4,6 +4,12 @@
 
 set -euo pipefail
 
+# Le son du fond d'écran est coupé (--silent) mais son flux reste ouvert :
+# on le rend « passif » pour que la sortie audio puisse se mettre en veille
+# (sinon les écouteurs USB soufflent en permanence).
+export PIPEWIRE_PROPS='{ node.passive = true }'
+export PULSE_PROP='node.passive=true'
+
 WORKSHOP_DIR="$HOME/.local/share/Steam/steamapps/workshop/content/431960"
 CONFIG_DIR="$HOME/.config/wallpaperengine"
 CONFIG_FILE="$CONFIG_DIR/current"
@@ -71,4 +77,10 @@ notify-send "Wallpaper Engine" "Fond enregistré : $choice"
 
 # Lance immédiatement le nouveau fond (sans attendre le prochain redémarrage)
 pkill -f linux-wallpaperengine 2>/dev/null || true
-setsid linux-wallpaperengine --screen-root DP-2 --bg "$id" >/dev/null 2>&1 &
+# Détecte la sortie physique actuelle (le port DP peut changer).
+root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"
+if [ -n "$root" ]; then
+    setsid linux-wallpaperengine --silent --screen-root "$root" --bg "$id" >/dev/null 2>&1 &
+else
+    setsid linux-wallpaperengine --silent --bg "$id" >/dev/null 2>&1 &
+fi
