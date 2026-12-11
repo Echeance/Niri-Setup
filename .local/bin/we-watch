@@ -2,7 +2,7 @@
 # Surveille l'affichage et garde tout en ordre :
 #  - écran éteint puis rallumé (événements DRM de udev) : niri remet l'écran
 #    en mode par défaut et ferme la surface du fond d'écran → on règle la
-#    fréquence au maximum (display-auto) et on relance Wallpaper Engine ;
+#    fréquence au maximum (display-auto) et on relance le fond (Nocta Œil ou Wallpaper Engine) ;
 #  - config niri rechargée (événement ConfigLoaded) : niri réapplique le mode
 #    par défaut de l'écran → on relance display-auto.
 
@@ -22,12 +22,14 @@ relaunch_wallpaper() {
     if [ -f "$stamp" ] && [ $((now - $(cat "$stamp"))) -lt 4 ]; then return; fi
     echo "$now" > "$stamp"
     pkill -x linux-wallpaper 2>/dev/null
+    pkill -f "/.local/bin/nocta-eye" 2>/dev/null
     # Après un débranchement, l'ancien processus peut rester bloqué : on insiste
     for _ in 1 2 3 4; do
-        pgrep -x linux-wallpaper >/dev/null || break
+        pgrep -x linux-wallpaper >/dev/null || pgrep -f "/.local/bin/nocta-eye" >/dev/null || break
         sleep 0.5
     done
     pkill -KILL -x linux-wallpaper 2>/dev/null
+    pkill -KILL -f "/.local/bin/nocta-eye" 2>/dev/null
     sleep 0.3
     setsid "$BIN/we-start" >/dev/null 2>&1 < /dev/null &
 }

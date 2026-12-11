@@ -1,6 +1,6 @@
 # Niri-Setup
 
-Personal Niri configuration for Arch Linux / CachyOS: niri, eww, rofi and Wallpaper Engine for the desktop, plus fish, Starship and fastfetch for the shell, all in the **Braise** palette.
+Personal Niri configuration for Arch Linux / CachyOS: niri, eww, rofi, the **Nocta Œil** animated wallpaper and Wallpaper Engine for the desktop, plus fish, Starship and fastfetch for the shell, all in the **Braise** palette.
 
 Based on [niri-land](https://github.com/kianblakley/niri-land/tree/main).
 
@@ -32,16 +32,29 @@ The script:
 | Part | Files |
 |---|---|
 | Compositor | `.config/niri/config.kdl`: animations (springs, "pop" window open/close), shadows, no gaps |
-| Monitors and animated wallpaper | `.local/bin/display-auto`, `we-start`, `we-select` (Mod+B), `we-watch`, `wallpaper-output` |
+| Monitors and animated wallpaper | `.local/bin/display-auto`, `nocta-eye`, `we-start`, `we-select` (Mod+B), `we-watch`, `wallpaper-output`, `.local/share/nocta-eye` |
 | Widgets and menus | `.config/eww`, `.config/rofi`, `.local/bin/appdrawer` (Mod+D), `powermenu` (Mod+P), `volumeosd` |
 | Shell | `.config/fish` (theme, abbreviations, fzf functions; type `aide`), `.config/starship.toml` |
 | Terminal | `.config/kitty/custom.conf`: Braise palette, transparency, tuned for 240 Hz |
 | System info | `.config/fastfetch/config.jsonc`, `.config/btop` |
 | Legacy | `.config/waybar`, `.config/mako`, `swww.service`, `bgselector`, `colorwaybar` |
 
+### Nocta Œil (default wallpaper)
+
+An interactive ASCII eye drawn on the GPU (`.local/bin/nocta-eye`, Python + GTK4 + gtk4-layer-shell). It is the PC
+port of the live wallpaper of my Nocta Android ROM and uses the same shader (`.local/share/nocta-eye/eye.agsl`).
+`install.sh` makes it the default wallpaper; Mod+B still lists it first, then the Wallpaper Engine wallpapers.
+
+- It follows the pointer over the desktop, blinks, gets bored and falls asleep (sooner between 23:00 and 06:00).
+- Click the iris or rub the eye with the button held: it gets angry (veins, slit pupil, embers, glitch, then an eruption).
+- Double click: shock wave. Circle the eye twice with the pointer: it gets dizzy.
+- Stroke slowly above or below the eye with the button held: it is happy (little hearts).
+- On a laptop that is charging: heartbeat. When you unlock (swaylock): red "power-on" scan.
+- It draws 60 frames per second while something moves, 24 at rest and 8 while asleep.
+
 ### Wallpaper Engine
 
-- `we-start` restores the last wallpaper chosen with `we-select` when niri starts.
+- `we-start` restores the last wallpaper chosen with `we-select` when niri starts (Nocta Œil if none).
 - `we-watch` relaunches it when the monitor is turned off and on again: niri closes the wallpaper surface when the DisplayPort output disconnects.
 - The wallpaper's sound is muted (`--silent`) and its audio stream is marked *passive*, so the audio output can go to sleep. Otherwise some USB headphone adapters hiss constantly.
 - You need Steam and the Wallpaper Engine game, installed.

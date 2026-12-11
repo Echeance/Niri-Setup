@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ╭──────────────────────────────────────────────────────────────╮
 # │  Niri-Setup — installation automatique                       │
-# │  Arch Linux / CachyOS · niri + eww + Wallpaper Engine         │
+# │  Arch Linux / CachyOS · niri + eww + Nocta Œil + WE           │
 # │  Shell fish + Starship + fastfetch · palette « Braise »       │
 # ╰──────────────────────────────────────────────────────────────╯
 #
@@ -29,6 +29,7 @@ PKGS_REPO=(
     wl-clipboard pipewire wireplumber pipewire-pulse easyeffects
     kitty fish starship fastfetch eza bat fzf fd ripgrep btop duf trash-cli tealdeer neovim
     ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols
+    gtk4 gtk4-layer-shell python-gobject python-opengl python-pillow
 )
 PKGS_AUR=(
     eww awww linux-wallpaperengine-git bibata-cursor-theme-bin
@@ -129,7 +130,7 @@ if (( ! DRY_RUN )); then
 fi
 ok "chemins de niri adaptés à $HOME"
 
-run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto}
+run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto,nocta-eye}
 ok "scripts rendus exécutables"
 
 # kitty : garder le kitty.conf existant, y ajouter la palette Braise
@@ -154,6 +155,17 @@ fi
 
 # Dossiers attendus par les scripts
 run mkdir -p "$HOME/Pictures/wallpapers" "$HOME/Pictures/Screenshots" "$HOME/.config/wallpaperengine"
+
+# Fond d'écran par défaut : Nocta Œil (l'ancien choix Wallpaper Engine est sauvegardé ; Mod+B pour changer)
+we_cur="$HOME/.config/wallpaperengine/current"
+if [[ "$(cat "$we_cur" 2>/dev/null)" != "nocta-eye" ]]; then
+    if [[ -s "$we_cur" ]]; then
+        run mkdir -p "$BACKUP_DIR/.config/wallpaperengine"
+        run cp "$we_cur" "$BACKUP_DIR/.config/wallpaperengine/current"
+    fi
+    (( DRY_RUN )) || echo "nocta-eye" > "$we_cur"
+fi
+ok "fond d'écran par défaut : Nocta Œil"
 
 # ── 3. Services ────────────────────────────────────────────────
 step "Services"
@@ -183,5 +195,5 @@ step "Terminé"
 if pgrep -x niri >/dev/null && (( ! DRY_RUN )); then
     niri validate >/dev/null 2>&1 && ok "config niri valide (rechargée automatiquement)" || warn "niri signale une erreur : lance « niri validate »"
 fi
-info "Wallpaper Engine : choisis un fond avec Mod+B (Steam et le jeu Wallpaper Engine sont requis)"
+info "Fond d'écran : Nocta Œil par défaut ; Mod+B pour choisir un fond Wallpaper Engine (Steam et le jeu requis)"
 info "Dans un nouveau terminal, tape « aide » pour la liste des commandes du shell"

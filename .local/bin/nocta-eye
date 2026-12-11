@@ -1,0 +1,783 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 GHYS Nathan
+# SPDX-License-Identifier: Apache-2.0
+"""
+Nocta Œil — fond d'écran animé ASCII pour niri (Wayland, wlr-layer-shell), version PC du fond d'écran de la ROM
+Nocta (RedMagic 10 Air). Le shader est le même fichier que sur le téléphone (AGSL), traduit en GLSL au lancement.
+
+L'œil regarde le pointeur quand il survole le bureau, cligne, s'ennuie puis s'endort (plus vite la nuit) ;
+  - clic sur l'iris : il s'énerve (veines, pupille fendue, braises, glitch… éruption s'il est poussé à bout) ;
+  - frotter l'œil (glisser vite dessus, bouton enfoncé) : colère ;
+  - double clic : onde de choc ;
+  - tourner 2 fois autour de l'œil avec le pointeur : vertige (iris en spirale) ;
+  - caresser lentement au-dessus ou au-dessous de l'œil (bouton enfoncé) : il est content (petits cœurs) ;
+  - portable en charge : battement de cœur ;
+  - SIGUSR1 (pkill -USR1 -f nocta-eye, envoyé après swaylock) : balayage d'« allumage ».
+
+Usage : nocta-eye [--output DP-1] [--fps 60]
+Dépendances : python-gobject gtk4 gtk4-layer-shell python-opengl python-pillow
+"""
+import argparse
+import ctypes
+import math
+import os
+import random
+import re
+import signal
+import sys
+import time
+
+# gtk4-layer-shell doit être chargé avant libwayland (sinon la surface n'est pas un calque)
+for _lib in ("libgtk4-layer-shell.so", "libgtk4-layer-shell.so.0"):
+    try:
+        ctypes.CDLL(_lib)
+        break
+    except OSError:
+        pass
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell as LS  # noqa: E402
+from OpenGL import GL  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont  # noqa: E402
+
+SHARE = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "nocta-eye")
+SHADER = os.path.join(SHARE, "eye.agsl")
+RAMP_CANDIDATES = " .'`^\",:;Il!i><~+_-?][}{1)(tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
+DIRS = "-/|\\"
+N_RAMP = 44
+
+
+# ───────────────────────────────────────────── shader ─────────────────────────────────────────────
+def agsl_to_glsl(src):
+    s = src
+    for a, b in (("half4", "vec4"), ("half3", "vec3"), ("half2", "vec2"), ("half", "float"),
+                 ("float4", "vec4"), ("float3", "vec3"), ("float2", "vec2")):
+        s = re.sub(r"\b%s\b" % a, b, s)
+    s = s.replace("uniform shader glyphs;", "uniform sampler2D glyphs;")
+    s = s.replace("glyphs.eval(gp)", "texelFetch(glyphs, ivec2(gp), 0)")
+    s = s.replace("vec4 main(vec2 fragCoord)", "vec4 agsl_main(vec2 fragCoord)")
+    head = "#version 330 core\nout vec4 fragOut;\n"
+    tail = ("\nvoid main(){ vec2 fc = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);"
+            " fragOut = agsl_main(fc); }\n")
+    return head + s + tail
+
+
+def mono_font(size):
+    for p in ("/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
+              "/usr/share/fonts/TTF/DejaVuSansMono.ttf", "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+              "/usr/share/fonts/liberation/LiberationMono-Bold.ttf"):
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
+def build_atlas(cw, ch):
+    """Rampe de glyphes triée par couverture d'encre (comme EyeRenderer), puis - / | \\ ."""
+    font = mono_font(int(ch * 0.78))
+
+    def glyph(c):
+        im = Image.new("L", (cw, ch), 0)
+        d = ImageDraw.Draw(im)
+        bb = d.textbbox((0, 0), "M", font=font)
+        d.text(((cw - (bb[2] - bb[0])) / 2 - bb[0], (ch - (bb[3] - bb[1])) / 2 - bb[1]), c, fill=255, font=font)
+        return im
+
+    ims = {c: glyph(c) for c in dict.fromkeys(RAMP_CANDIDATES + DIRS)}
+    cov = sorted(((sum(i * n for i, n in enumerate(ims[c].histogram())), c) for c in dict.fromkeys(RAMP_CANDIDATES)), key=lambda t: t[0])
+    cmax = cov[-1][0]
+    pool, ramp = list(cov), []
+    for i in range(N_RAMP):
+        best = min(pool, key=lambda t: abs(t[0] - cmax * i / (N_RAMP - 1)))
+        pool.remove(best)
+        ramp.append(best)
+    ramp.sort(key=lambda t: t[0])
+    chars = [c for _, c in ramp] + list(DIRS)
+    atlas = Image.new("L", (cw * len(chars), ch), 0)
+    for i, c in enumerate(chars):
+        atlas.paste(ims[c], (i * cw, 0))
+    return atlas
+
+
+# ───────────────────────────────────────────── comportement ─────────────────────────────────────────────
+def smooth(e0, e1, x):
+    t = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+
+
+class Brain:
+    """Portage de EyeBrain.kt (unités : rayon du globe R ; écran en px)."""
+
+    def __init__(self):
+        self.rnd = random.Random()
+        self.time = 0.0
+        self.gaze = [0.0, 0.0]
+        self.open = 0.0
+        self.squint = 0.0
+        self.pupil = 0.30
+        self.slit = 0.0
+        self.anger = 0.0
+        self.veins = 0.0
+        self.glow = 0.0
+        self.ember = 0.0
+        self.glitch = 0.0
+        self.shake = [0.0, 0.0]
+        self.seed = self.rnd.random() * 50
+        self.asleep = False
+        self.ripple = [0.0, 0.0, 0.0, 0.0]     # centre relatif au centre de l'œil (px), âge, force
+        self.spiral = 0.0
+        self.heart = 0.0
+        self.scan = -1.0
+        self.charging = False
+        self.night = False
+        # interne
+        self.rg = [0.0, 0.0]
+        self.gv = [0.0, 0.0]
+        self.tg = [0.0, 0.0]
+        self.lid = 0.0
+        self.next_glance = 1.0
+        self.saccadic = True
+        self.blink_phase = -1.0
+        self.blink_dur = 0.18
+        self.next_blink = 2.0
+        self.idle = 0.0
+        self.sleepiness = 0.0
+        self.surprise = 0.0
+        self.last_provoke = -100.0
+        self.rage_time = 0.0
+        self.erupted = False
+        self.glitch_spike = 0.0
+        self.flinch = 0.0
+        self.z_timer = 0.0
+        self.pressed = False
+        self.hover = False
+        self.tx = self.ty = 0.0
+        self.last_t = [0.0, 0.0]
+        self.speed = 0.0
+        self.last_down = (-100.0, 0.0, 0.0)
+        self.orbit = 0.0
+        self.orbit_last = None
+        self.dizzy = 0.0
+        self.pet = 0.0
+        self.content = 0.0
+        self.content_shown = 0.0
+        self.heart_t = 0.0
+        self.heart_boost = 0.0
+        self.scan_t = -1.0
+        self.next_float = 0.0
+        self.was_charging = False
+
+    # ---- entrées ----
+    def pointer(self, x, y):
+        if not self.hover:
+            self.last_t = [x, y]
+        self.hover = True
+        self.tx, self.ty = x, y
+        self.idle = 0.0
+        if self.asleep and not self.pressed:
+            return
+        if self.sleepiness > 0.3:
+            self.sleepiness = max(0.0, self.sleepiness - 0.02)
+
+    def leave(self):
+        self.hover = False
+        self.orbit_last = None
+        self.next_glance = 0.9 + self.rnd.random() * 1.2
+
+    def press(self, x, y, cx, cy, r, fx):
+        self.pressed = True
+        self.tx, self.ty = x, y
+        self.last_t = [x, y]
+        self.speed = 0.0
+        self.idle = 0.0
+        self.pet = 0.0
+        t0, x0, y0 = self.last_down
+        dbl = self.time - t0 < 0.35 and math.hypot(x - x0, y - y0) < r * 0.6
+        self.last_down = (-100.0 if dbl else self.time, x, y)
+        if dbl:
+            self.ripple = [x - cx, y - cy, 0.0, 1.0]
+            self.surprise = 1.0
+            self.glitch_spike = max(self.glitch_spike, 0.2)
+            if not self.asleep:
+                return
+        if self.asleep or self.sleepiness > 0.6:
+            self.asleep = False
+            self.sleepiness = 0.0
+            self.surprise = 1.0
+            self.lid = max(self.lid, 0.2)
+            self.glitch_spike = max(self.glitch_spike, 0.25)
+            return
+        self.sleepiness = 0.0
+        ex, ey = (x - cx) / r, -(y - cy) / r
+        ix, iy = self.rg[0] * 0.97, self.rg[1] * 0.97
+        on_eye = abs(ex) < 1.1 and -0.45 < ey < 0.6
+        if math.hypot(ex - ix, ey - iy) < 0.62 and self.lid > 0.3:
+            self.anger = min(1.0, self.anger + 0.30)
+            self.last_provoke = self.time
+            self.flinch = 1.0
+            self.glitch_spike = max(self.glitch_spike, 0.45)
+            self.start_blink(0.12)
+            fx.sparks(x, y, 18 + int(self.anger * 26), 0.6 + self.anger)
+        elif on_eye:
+            self.anger = min(1.0, self.anger + 0.12)
+            self.last_provoke = self.time
+            self.flinch = 0.5
+            fx.sparks(x, y, 8, 0.5)
+        else:
+            self.surprise = max(self.surprise, 0.25)
+
+    def release(self):
+        self.pressed = False
+
+    def power_connected(self):
+        self.surprise = max(self.surprise, 0.4)
+        self.heart_boost = 1.0
+
+    def unlock(self):
+        self.scan_t = 0.0
+        self.glitch_spike = max(self.glitch_spike, 0.15)
+        self.asleep = False
+        self.sleepiness = 0.0
+        self.idle = 0.0
+        self.lid = min(self.lid, 0.15)
+
+    def start_blink(self, d):
+        if self.blink_phase < 0:
+            self.blink_phase = 0.0
+            self.blink_dur = d
+
+    def busy(self):
+        return (self.pressed or self.hover or self.blink_phase >= 0 or self.anger > 0.02 or self.surprise > 0.05
+                or self.flinch > 0.02 or abs(self.gv[0]) + abs(self.gv[1]) > 0.02 or self.glitch > 0.01
+                or (self.lid < 0.95 and not self.asleep) or self.ripple[3] > 0 or self.dizzy > 0.02
+                or self.scan_t >= 0 or self.heart_boost > 0.02 or abs(self.content - self.content_shown) > 0.02)
+
+    # ---- pas de simulation ----
+    def update(self, dt, cx, cy, r, fx):
+        dt = min(dt, 0.05)
+        self.time += dt
+        T = self.time
+        if not (self.pressed or self.hover):
+            self.idle += dt
+        if self.charging and not self.was_charging:
+            self.power_connected()
+        self.was_charging = self.charging
+
+        tracking = self.pressed or self.hover
+        if tracking:
+            v = math.hypot(self.tx - self.last_t[0], self.ty - self.last_t[1]) / r / max(dt, 1e-3)
+            self.speed += (v - self.speed) * min(1.0, dt * 10)
+            self.last_t = [self.tx, self.ty]
+            ex, ey = (self.tx - cx) / r, -(self.ty - cy) / r
+            on_eye = abs(ex) < 1.1 and -0.45 < ey < 0.6
+            dr = math.hypot(ex, ey)
+            if 0.3 < dr < 3.5 and self.speed > 0.2:      # tours autour de l'œil -> vertige
+                a = math.atan2(ey, ex)
+                if self.orbit_last is not None:
+                    d = a - self.orbit_last
+                    d -= 2 * math.pi if d > math.pi else 0
+                    d += 2 * math.pi if d < -math.pi else 0
+                    self.orbit += d
+                self.orbit_last = a
+                if abs(self.orbit) > 4 * math.pi:
+                    self.orbit = 0.0
+                    if self.dizzy < 0.3:
+                        for i in range(3):
+                            fx.glyph(cx + (i - 1) * r * 0.45, cy - r * 0.9, "?", (0.93, 0.92, 0.89))
+                    self.dizzy = 1.0
+                    self.anger = max(0.0, self.anger - 0.3)
+            elif dr >= 3.5:
+                self.orbit_last = None
+                self.orbit *= 0.98
+            if self.pressed:
+                on_skin = abs(ex) < 1.5 and (0.65 < ey < 1.5 or -1.1 < ey < -0.5)
+                if on_skin and 0.25 < self.speed < 2.5:   # caresse
+                    self.pet += dt
+                    if self.pet > 0.8:
+                        self.content = min(1.0, self.content + dt * 0.7)
+                        self.anger = max(0.0, self.anger - dt * 0.6)
+                        self.next_float -= dt
+                        if self.next_float <= 0:
+                            self.next_float = 0.45
+                            fx.glyph(self.tx, self.ty - r * 0.15, "♥", (1.0, 0.27, 0.22))
+                elif self.speed > 2.5:
+                    self.pet = 0.0
+                if on_eye and self.speed > 1.5:           # on le frotte
+                    self.anger = min(1.0, self.anger + dt * 0.30)
+                    self.last_provoke = T
+                    if self.rnd.random() < dt * 6:
+                        fx.sparks(self.tx, self.ty, 3, 0.4)
+                elif self.speed > 5:                      # agitation
+                    self.anger = min(1.0, self.anger + dt * 0.10)
+                    self.last_provoke = T
+        else:
+            self.speed = 0.0
+
+        # vertige, contentement, onde, battement, balayage
+        self.dizzy = max(0.0, self.dizzy - dt / 4.5)
+        self.spiral = smooth(0.0, 0.6, self.dizzy)
+        if not (self.pressed and self.pet > 0.8):
+            self.content = max(0.0, self.content - dt * 0.12)
+        self.content_shown += (self.content - self.content_shown) * min(1.0, dt * 3)
+        if self.ripple[3] > 0:
+            self.ripple[2] += dt
+            if self.ripple[2] > 1.6:
+                self.ripple[3] = 0.0
+        self.heart_boost = max(0.0, self.heart_boost - dt / 6)
+        if self.charging or self.heart_boost > 0:
+            self.heart_t += dt * (1.15 + 0.35 * self.heart_boost)
+            ph = self.heart_t % 1.0
+            beat = math.exp(-((ph - 0.05) / 0.05) ** 2) + 0.6 * math.exp(-((ph - 0.27) / 0.05) ** 2)
+            self.heart = beat * (0.35 + 0.65 * self.heart_boost)
+        else:
+            self.heart = 0.0
+        if self.scan_t >= 0:
+            self.scan_t += dt / 0.9
+            self.scan = self.scan_t
+            if self.scan_t > 1.15:
+                self.scan_t = self.scan = -1.0
+
+        # colère : décroissance, éruption
+        if T - self.last_provoke > 2.5:
+            self.anger = max(0.0, self.anger - dt * 0.085)
+        if self.anger > 0.97:
+            self.rage_time += dt
+            if self.rage_time > 1.0 and not self.erupted:
+                self.erupted = True
+                self.glitch_spike = 1.0
+                fx.sparks(cx, cy, 90, 2.2)
+                self.ripple = [0.0, 0.0, 0.0, 1.0]
+        else:
+            self.rage_time = 0.0
+            if self.anger < 0.6:
+                self.erupted = False
+
+        # ennui / sommeil
+        sleep_start = 10.0 if self.night else 25.0
+        if not tracking and self.anger < 0.05 and self.idle > sleep_start:
+            self.sleepiness = min(1.0, self.sleepiness + dt / 15)
+            if self.sleepiness >= 1 and self.idle > sleep_start + 20:
+                self.asleep = True
+        elif tracking:
+            self.sleepiness = max(0.0, self.sleepiness - dt)
+            if self.asleep and self.speed > 3:            # le pointeur s'agite : il se réveille
+                self.asleep = False
+                self.surprise = 0.6
+        sl = max(self.sleepiness, 0.15 if self.night else 0.0)
+        if self.asleep:
+            self.z_timer -= dt
+            if self.z_timer <= 0:
+                self.z_timer = 1.6
+                fx.zzz(cx + r * 0.75, cy - r * 0.35)
+
+        # regard
+        if tracking and not self.asleep:
+            dx, dy = (self.tx - cx) / r, -(self.ty - cy) / r
+            n = math.sqrt(dx * dx + dy * dy + 2.3 ** 2)
+            self.tg = [dx / n * 1.05, dy / n * 1.05]
+            self.saccadic = False
+        else:
+            self.next_glance -= dt
+            if self.next_glance <= 0:
+                far = self.rnd.random() < 0.25
+                a = self.rnd.random() * 2 * math.pi
+                m = 0.45 + self.rnd.random() * 0.2 if far else self.rnd.random() * 0.25
+                self.tg = [math.cos(a) * m, math.sin(a) * m * 0.7 - (0.15 * sl if sl > 0.5 else 0)]
+                self.next_glance = (0.8 if far else 1.6) + self.rnd.random() * 2.6
+                self.saccadic = True
+        if self.dizzy > 0.05:
+            m = 0.45 * smooth(0.0, 0.5, self.dizzy)
+            self.tg = [math.cos(T * 5.5) * m, math.sin(T * 5.5) * m * 0.8]
+            self.saccadic = False
+        l = math.hypot(*self.tg)
+        if l > 0.72:
+            self.tg = [self.tg[0] * 0.72 / l, self.tg[1] * 0.72 / l]
+        k = 900.0 if self.saccadic else 160.0
+        c = 2 * math.sqrt(k)
+        h = dt / 3
+        for _ in range(3):
+            for i in (0, 1):
+                self.gv[i] += (k * (self.tg[i] - self.rg[i]) - c * self.gv[i]) * h
+                self.rg[i] += self.gv[i] * h
+        tremor = 0.004 + 0.02 * self.anger
+        self.gaze = [self.rg[0] + (math.sin(T * 37) * 0.5 + math.sin(T * 23 + 1) * 0.5) * tremor,
+                     self.rg[1] + (math.sin(T * 31 + 2) * 0.5 + math.sin(T * 19) * 0.5) * tremor]
+
+        # clignements
+        self.next_blink -= dt
+        if self.next_blink <= 0 and not self.asleep:
+            self.start_blink(0.16 + self.rnd.random() * 0.06)
+            self.next_blink = (5 + self.rnd.random() * 5) if self.anger > 0.5 else (2.5 + self.rnd.random() * 3.5)
+            if self.rnd.random() < 0.12:
+                self.next_blink = 0.25
+            if sl > 0.4:
+                self.blink_dur *= 1 + 2 * sl
+        closure = 0.0
+        if self.blink_phase >= 0:
+            self.blink_phase += dt / self.blink_dur
+            p = self.blink_phase
+            closure = min(1.0, max(0.0, p / 0.35 if p < 0.35 else 1 - (p - 0.35) / 0.65))
+            if p >= 1:
+                self.blink_phase = -1.0
+
+        # paupières
+        self.surprise = max(0.0, self.surprise - dt * 0.9)
+        self.flinch = max(0.0, self.flinch - dt * 2.5)
+        base = (1 - 0.30 * self.anger - 0.62 * sl + 0.18 * self.surprise - 0.35 * self.flinch
+                - 0.25 * self.content_shown - 0.18 * self.dizzy)
+        if self.asleep:
+            base = 0.0
+        base = min(1.2, max(0.0, base))
+        rate = 3.5 if base > self.lid else 6.0
+        self.lid += (base - self.lid) * min(1.0, dt * rate)
+        self.open = self.lid * (1 - closure)
+
+        # pupille
+        pt = 0.30 + 0.012 * math.sin(T * 1.3)
+        if tracking:
+            d = math.hypot((self.tx - cx) / r, (self.ty - cy) / r)
+            pt -= 0.06 * (1 - min(1.0, d / 1.6))
+        pt += (0.16 * self.surprise + 0.08 * sl - 0.05 * self.anger + 0.07 * self.content_shown
+               + 0.04 * self.heart)
+        self.pupil += (pt - self.pupil) * min(1.0, dt * 5)
+
+        # colère -> effets
+        a = self.anger
+        self.squint = max(0.55 * a, 0.50 * self.content_shown) + 0.10 * self.flinch
+        self.slit += (smooth(0.72, 0.95, a) - self.slit) * min(1.0, dt * 3)
+        vt = smooth(0.12, 0.8, a)
+        self.veins += (vt - self.veins) * min(1.0, dt * (1.2 if vt > self.veins else 0.35))
+        self.glow = a * a * (0.65 + 0.35 * (0.5 + 0.5 * math.sin(T * 7.5)))
+        self.ember = smooth(0.5, 0.9, a)
+        self.glitch_spike = max(0.0, self.glitch_spike - dt * 1.6)
+        if a > 0.85 and self.rnd.random() < dt * 3:
+            self.glitch_spike = max(self.glitch_spike, 0.35)
+        self.glitch = min(1.0, self.glitch_spike)
+        sh = max(0.0, a - 0.6) * 0.03 + self.flinch * 0.012 + self.glitch_spike * 0.01
+        self.shake = [(self.rnd.random() - 0.5) * 2 * sh, (self.rnd.random() - 0.5) * 2 * sh]
+
+
+# ───────────────────────────────────────────── particules ─────────────────────────────────────────────
+class Particles:
+    """Étincelles, « z » du sommeil, « ? » et cœurs (dessinés en cairo par-dessus le shader)."""
+    SPARK, ZZZ, FLOAT = 0, 1, 2
+    SPARK_CHARS = "*+x'.`,:;"
+
+    def __init__(self):
+        self.list = []
+        self.unit = 20.0
+        self.rnd = random.Random()
+
+    def sparks(self, x, y, count, power):
+        for _ in range(count):
+            if len(self.list) >= 220:
+                return
+            a = self.rnd.random() * 2 * math.pi
+            sp = self.unit * (6 + self.rnd.random() * 22) * power
+            life = 0.45 + self.rnd.random() * 0.6
+            self.list.append([x, y, math.cos(a) * sp, math.sin(a) * sp - self.unit * 6, life, life,
+                              self.rnd.choice(self.SPARK_CHARS), self.SPARK, 0.0, None])
+
+    def zzz(self, x, y):
+        big = self.rnd.random() < 0.5
+        self.list.append([x, y, self.unit * 1.2, -self.unit * 2.2, 3.2, 3.2, "Z" if big else "z", self.ZZZ,
+                          self.rnd.random() * 6, None])
+
+    def glyph(self, x, y, ch, color):
+        self.list.append([x, y, (self.rnd.random() - 0.5) * self.unit * 2, -self.unit * 3.2, 1.8, 1.8, ch,
+                          self.FLOAT, self.rnd.random() * 6, color])
+
+    def active(self):
+        return bool(self.list)
+
+    def update(self, dt):
+        keep = []
+        for p in self.list:
+            p[4] -= dt
+            if p[4] <= 0:
+                continue
+            if p[7] == self.SPARK:
+                p[3] += self.unit * 30 * dt
+                p[2] *= 1 - 1.8 * dt
+                p[3] *= 1 - 1.8 * dt
+            p[0] += p[2] * dt
+            p[1] += p[3] * dt
+            keep.append(p)
+        self.list = keep
+
+    def draw(self, cr):
+        cr.select_font_face("monospace", 0, 1)
+        for x, y, _, _, life, mx, ch, kind, phase, color in self.list:
+            t = life / mx
+            if kind == self.SPARK:
+                cr.set_source_rgba(1.0, (60 + 170 * t * t) / 255, (20 + 60 * t ** 3) / 255, t)
+                cr.set_font_size(self.unit * (0.7 + 0.5 * t))
+                sway = 0.0
+            elif kind == self.ZZZ:
+                a = ((1 - t) / 0.2 if t > 0.8 else t / 0.8) * 0.85
+                cr.set_source_rgba(0.93, 0.92, 0.89, a)
+                cr.set_font_size(self.unit * (1.6 if ch == "Z" else 1.1) * (1.4 - 0.4 * t))
+                sway = math.sin((mx - life) * 2.2 + phase) * self.unit * 0.8
+            else:
+                a = (1 - t) / 0.15 if t > 0.85 else t / 0.85
+                cr.set_source_rgba(color[0], color[1], color[2], a)
+                cr.set_font_size(self.unit * 1.5 * (1.2 - 0.2 * t))
+                sway = math.sin((mx - life) * 3 + phase) * self.unit * 0.5
+            cr.move_to(x + sway, y)
+            cr.show_text(ch)
+
+
+# ───────────────────────────────────────────── fenêtre ─────────────────────────────────────────────
+UNIFORMS = ("uRes", "uCell", "uGlyphs", "uTime", "uCenter", "uR", "uGaze", "uOpen", "uSquint", "uPupil", "uSlit",
+            "uAnger", "uVeins", "uGlow", "uEmber", "uGlitch", "uFade", "uSeed", "uRipple", "uSpiral", "uHeart",
+            "uScan", "glyphs")
+
+
+def battery_charging():
+    base = "/sys/class/power_supply"
+    try:
+        for n in os.listdir(base):
+            p = os.path.join(base, n, "status")
+            if n.startswith("BAT") and os.path.exists(p):
+                with open(p) as f:
+                    if f.read().strip() in ("Charging", "Full"):
+                        return True
+    except OSError:
+        pass
+    return False
+
+
+class EyeWindow:
+    def __init__(self, app, monitor, max_fps, selftest=False):
+        self.selftest = selftest
+        self.brain = Brain()
+        self.fx = Particles()
+        self.max_fps = max_fps
+        self.prog = None
+        self.tex = None
+        self.loc = {}
+        self.w = self.h = 0
+        self.last = time.monotonic()
+        self.last_draw = 0.0
+        self.last_slow = 0.0
+
+        win = Gtk.Window(application=app)
+        LS.init_for_window(win)
+        LS.set_namespace(win, "nocta-eye")
+        LS.set_layer(win, LS.Layer.BACKGROUND)
+        for e in (LS.Edge.TOP, LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT):
+            LS.set_anchor(win, e, True)
+        LS.set_exclusive_zone(win, -1)
+        LS.set_keyboard_mode(win, LS.KeyboardMode.NONE)
+        if monitor is not None:
+            LS.set_monitor(win, monitor)
+
+        css = Gtk.CssProvider()
+        css.load_from_string("window { background: black; }")
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 600)
+
+        ov = Gtk.Overlay()
+        self.gl = Gtk.GLArea()
+        self.gl.set_required_version(3, 3)
+        self.gl.set_has_depth_buffer(False)
+        self.gl.connect("realize", self.on_realize)
+        self.gl.connect("render", self.on_render)
+        ov.set_child(self.gl)
+        self.da = Gtk.DrawingArea()
+        self.da.set_can_target(False)
+        self.da.set_draw_func(lambda _a, cr, _w, _h: self.fx.draw(cr))
+        ov.add_overlay(self.da)
+        win.set_child(ov)
+
+        mo = Gtk.EventControllerMotion()
+        mo.connect("motion", lambda _c, x, y: self.brain.pointer(x, y))
+        mo.connect("leave", lambda _c: self.brain.leave())
+        win.add_controller(mo)
+        cl = Gtk.GestureClick()
+        cl.set_button(0)
+        cl.connect("pressed", self.on_press)
+        cl.connect("released", lambda *_: self.brain.release())
+        win.add_controller(cl)
+
+        self.win = win
+        win.present()
+        GLib.timeout_add(1000 // max_fps, self.tick)
+
+    def geom(self):
+        w, h = self.gl.get_width(), self.gl.get_height()
+        r = min(w * 0.24, h * 0.34)
+        return w / 2, h * 0.46, r
+
+    def on_press(self, _g, _n, x, y):
+        cx, cy, r = self.geom()
+        self.brain.press(x, y, cx, cy, r, self.fx)
+
+    def on_realize(self, area):
+        area.make_current()
+        if area.get_error() is not None:
+            print("nocta-eye: GL indisponible :", area.get_error(), file=sys.stderr)
+            return
+        vs = ("#version 330 core\nconst vec2 P[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));\n"
+              "void main(){gl_Position=vec4(P[gl_VertexID],0,1);}")
+        with open(SHADER) as f:
+            fs = agsl_to_glsl(f.read())
+
+        def sh(kind, src):
+            o = GL.glCreateShader(kind)
+            GL.glShaderSource(o, src)
+            GL.glCompileShader(o)
+            if not GL.glGetShaderiv(o, GL.GL_COMPILE_STATUS):
+                raise SystemExit("nocta-eye: shader : " + GL.glGetShaderInfoLog(o).decode())
+            return o
+
+        p = GL.glCreateProgram()
+        GL.glAttachShader(p, sh(GL.GL_VERTEX_SHADER, vs))
+        GL.glAttachShader(p, sh(GL.GL_FRAGMENT_SHADER, fs))
+        GL.glLinkProgram(p)
+        if not GL.glGetProgramiv(p, GL.GL_LINK_STATUS):
+            raise SystemExit("nocta-eye: link : " + GL.glGetProgramInfoLog(p).decode())
+        self.prog = p
+        self.loc = {u: GL.glGetUniformLocation(p, u) for u in UNIFORMS}
+        self.vao = GL.glGenVertexArrays(1)
+        self.tex = GL.glGenTextures(1)
+        self.atlas_for = 0
+
+    def build_atlas(self, H):
+        cw = max(8, round(H / 150))
+        ch = round(cw * 1.75)
+        a = build_atlas(cw, ch)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex)
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+        rgba = Image.merge("RGBA", (a, a, a, a)).tobytes()
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, a.width, a.height, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, rgba)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
+        self.cell = (cw, ch)
+        self.atlas_for = H
+        # particules à la taille d'une cellule (en px logiques)
+        self.fx.unit = ch / max(1, self.gl.get_scale_factor())
+
+    def on_render(self, area, _ctx):
+        if self.prog is None:
+            return True
+        s = area.get_scale_factor()
+        W, H = area.get_width() * s, area.get_height() * s
+        if H != self.atlas_for:
+            self.build_atlas(H)
+        b = self.brain
+        cx, cy, r = self.geom()
+        u = self.loc
+        GL.glViewport(0, 0, W, H)
+        GL.glClearColor(0, 0, 0, 1)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        GL.glUseProgram(self.prog)
+        GL.glBindVertexArray(self.vao)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex)
+        GL.glUniform1i(u["glyphs"], 0)
+        GL.glUniform2f(u["uRes"], W, H)
+        GL.glUniform2f(u["uCell"], *self.cell)
+        GL.glUniform1f(u["uGlyphs"], float(N_RAMP))
+        GL.glUniform1f(u["uTime"], b.time)
+        GL.glUniform2f(u["uCenter"], (cx + b.shake[0] * r) * s, (cy + b.shake[1] * r) * s)
+        GL.glUniform1f(u["uR"], r * s)
+        GL.glUniform2f(u["uGaze"], *b.gaze)
+        for name, v in (("uOpen", b.open), ("uSquint", b.squint), ("uPupil", b.pupil), ("uSlit", b.slit),
+                        ("uAnger", b.anger), ("uVeins", b.veins), ("uGlow", b.glow), ("uEmber", b.ember),
+                        ("uGlitch", b.glitch), ("uFade", 1.0), ("uSeed", b.seed), ("uSpiral", b.spiral),
+                        ("uHeart", b.heart), ("uScan", b.scan)):
+            GL.glUniform1f(u[name], v)
+        rp = b.ripple
+        GL.glUniform4f(u["uRipple"], (cx + rp[0]) * s, (cy + rp[1]) * s, rp[2], rp[3])
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+        if self.selftest and b.time > 2.0:
+            # contrôle : part de pixels allumés et rouges dans une bande autour de l'œil, puis sortie
+            y0 = int(H - (cy + r) * s)
+            px = GL.glReadPixels(0, max(0, y0), W, int(2 * r * s), GL.GL_RGB, GL.GL_UNSIGNED_BYTE)
+            n = len(px) // 3
+            lit = sum(1 for i in range(0, len(px), 3 * 97) if px[i] + px[i + 1] + px[i + 2] > 30)
+            red = sum(1 for i in range(0, len(px), 3 * 97) if px[i] > 2 * px[i + 1] + 20)
+            k = max(1, n // 97)
+            snap = os.environ.get("NOCTA_EYE_SNAPSHOT")
+            if snap:
+                full = GL.glReadPixels(0, 0, W, H, GL.GL_RGB, GL.GL_UNSIGNED_BYTE)
+                Image.frombytes("RGB", (W, H), full).transpose(Image.Transpose.FLIP_TOP_BOTTOM).save(snap)
+            print("selftest %dx%d allumés=%.1f%% rouges=%.1f%%" % (W, H, 100 * lit / k, 100 * red / k), flush=True)
+            self.win.get_application().quit()
+        return True
+
+    def tick(self):
+        now = time.monotonic()
+        dt = now - self.last
+        self.last = now
+        if now - self.last_slow > 5:
+            self.last_slow = now
+            hr = time.localtime().tm_hour
+            self.brain.night = hr >= 23 or hr < 6
+            self.brain.charging = battery_charging()
+        if self.gl.get_width() > 0:
+            cx, cy, r = self.geom()
+            self.brain.update(dt, cx, cy, r, self.fx)
+            self.fx.update(dt)
+        # cadence : pleine si quelque chose bouge, 24 i/s au repos, 8 i/s endormi (comme sur le téléphone)
+        b = self.brain
+        if b.busy() or self.fx.active():
+            interval = 1 / self.max_fps
+        elif b.asleep and not b.charging:
+            interval = 1 / 8
+        else:
+            interval = 1 / 24
+        if now - self.last_draw >= interval * 0.9:
+            self.last_draw = now
+            self.gl.queue_render()
+            self.da.queue_draw()
+        return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Nocta Œil, fond d'écran animé ASCII (niri / wlr-layer-shell)")
+    ap.add_argument("--output", help="sortie (ex. DP-1) ; défaut : celle choisie par le compositeur")
+    ap.add_argument("--fps", type=int, default=60, help="cadence maximale (défaut 60)")
+    ap.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    if not os.path.exists(SHADER):
+        sys.exit("nocta-eye: shader introuvable : " + SHADER)
+    if not LS.is_supported():
+        sys.exit("nocta-eye: le compositeur ne gère pas wlr-layer-shell")
+
+    app = Gtk.Application(application_id="org.nocta.eye")
+    wins = []
+
+    def activate(a):
+        mon = None
+        if args.output:
+            ms = Gdk.Display.get_default().get_monitors()
+            for i in range(ms.get_n_items()):
+                m = ms.get_item(i)
+                if m.get_connector() == args.output:
+                    mon = m
+        wins.append(EyeWindow(a, mon, max(10, min(args.fps, 240)), args.selftest))
+
+    app.connect("activate", activate)
+
+    def on_usr1():
+        for w in wins:
+            w.brain.unlock()
+        return True
+
+    try:
+        gi.require_version("GLibUnix", "2.0")
+        from gi.repository import GLibUnix
+        sig_add = GLibUnix.signal_add
+    except (ValueError, ImportError):
+        sig_add = GLib.unix_signal_add
+    sig_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_usr1)
+    sig_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (app.quit(), False)[1])
+    app.run(None)
+
+
+if __name__ == "__main__":
+    main()

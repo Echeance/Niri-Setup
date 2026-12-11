@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Relance au démarrage de niri le fond Wallpaper Engine précédemment choisi via we-select.
+# Relance au démarrage de niri le fond choisi via we-select (Mod+B) : Nocta Œil (par défaut)
+# ou un fond Wallpaper Engine.
 
 set -euo pipefail
 
@@ -11,11 +12,11 @@ export PULSE_PROP='node.passive=true'
 
 CONFIG_FILE="$HOME/.config/wallpaperengine/current"
 
-if [ ! -f "$CONFIG_FILE" ]; then
-    exit 0
+# Sans choix enregistré : Nocta Œil
+id="nocta-eye"
+if [ -f "$CONFIG_FILE" ]; then
+    id="$(cat "$CONFIG_FILE")"
 fi
-
-id="$(cat "$CONFIG_FILE")"
 
 if [ -z "$id" ]; then
     exit 0
@@ -29,6 +30,12 @@ fi
 
 # Détecte la sortie physique actuelle (le port DP peut changer).
 root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"
+if [ "$id" = "nocta-eye" ]; then
+    if [ -n "$root" ]; then
+        exec "$HOME/.local/bin/nocta-eye" --output "$root"
+    fi
+    exec "$HOME/.local/bin/nocta-eye"
+fi
 if [ -n "$root" ]; then
     exec linux-wallpaperengine --silent --screen-root "$root" --bg "$id"
 else

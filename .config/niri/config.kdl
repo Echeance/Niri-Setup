@@ -234,7 +234,8 @@ spawn-at-startup "$HOME/.local/bin/we-start"
 spawn-at-startup "$HOME/.local/bin/we-watch"
 spawn-at-startup "sh" "-c" "GTK_THEME=Adwaita-dark eww daemon"
 spawn-at-startup "sh" "-c" "sleep 2 && eww open clock && eww open battery"
-spawn-at-startup "swaylock"
+// au déverrouillage, Nocta Œil joue son balayage d'« allumage » (SIGUSR1)
+spawn-at-startup "sh" "-c" "swaylock; pkill -USR1 -f /.local/bin/nocta-eye"
 
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
@@ -373,7 +374,7 @@ binds {
     Mod+D hotkey-overlay-title="Run an Application: rofi" { spawn "$HOME/.local/bin/appdrawer"; }
     Mod+P {spawn "$HOME/.local/bin/powermenu"; }
     Mod+B {spawn "$HOME/.local/bin/we-select"; }
-    Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "swaylock"; }
+    Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "sh" "-c" "swaylock; pkill -USR1 -f /.local/bin/nocta-eye"; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
     // Note: the entire command goes as a single argument. It's passed verbatim to `sh -c`.
@@ -641,6 +642,11 @@ environment {
 
 layer-rule {
     match namespace="^swww-daemon$"
+    place-within-backdrop true
+}
+
+layer-rule {
+    match namespace="^nocta-eye$"
     place-within-backdrop true
 }
 

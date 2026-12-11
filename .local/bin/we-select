@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Liste les wallpapers Wallpaper Engine souscrits (Steam Workshop) via rofi,
-# avec preview miniature, et enregistre l'ID choisi pour un lancement automatique.
+# Liste Nocta Œil puis les wallpapers Wallpaper Engine souscrits (Steam Workshop) via rofi,
+# avec preview miniature, et enregistre le choix pour un lancement automatique (we-start).
 
 set -euo pipefail
 
@@ -16,14 +16,15 @@ CONFIG_FILE="$CONFIG_DIR/current"
 
 mkdir -p "$CONFIG_DIR"
 
-if [ ! -d "$WORKSHOP_DIR" ]; then
-    notify-send "Wallpaper Engine" "Dossier Workshop introuvable : $WORKSHOP_DIR"
-    exit 1
-fi
+NOCTA_PREVIEW="$HOME/.local/share/nocta-eye/preview.png"
 
 # Construit les entrées rofi au format "Titre\0icon\x1f/chemin/preview.jpg"
 build_entries() {
+    # Nocta Œil, fond ASCII interactif (toujours disponible, sans Steam)
+    printf 'Nocta Œil (nocta-eye)\0icon\x1f%s\n' "$NOCTA_PREVIEW"
+    [ -d "$WORKSHOP_DIR" ] || return 0
     for dir in "$WORKSHOP_DIR"/*/; do
+        [ -d "$dir" ] || continue
         id="$(basename "$dir")"
         project="${dir}project.json"
 
@@ -64,6 +65,16 @@ if [ -z "$choice" ]; then
     exit 0
 fi
 
+# Nocta Œil
+if [[ "$choice" == *"(nocta-eye)" ]]; then
+    echo "nocta-eye" > "$CONFIG_FILE"
+    pkill -x linux-wallpaper 2>/dev/null || true
+    pkill -f "/.local/bin/nocta-eye" 2>/dev/null || true
+    setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &
+    notify-send "Fond d'écran" "Nocta Œil"
+    exit 0
+fi
+
 # Extrait l'ID entre parenthèses à la fin de la ligne choisie
 id="$(echo "$choice" | grep -oP '\((\d+)\)$' | tr -d '()')"
 
@@ -76,6 +87,7 @@ echo "$id" > "$CONFIG_FILE"
 notify-send "Wallpaper Engine" "Fond enregistré : $choice"
 
 # Lance immédiatement le nouveau fond (sans attendre le prochain redémarrage)
+pkill -f "/.local/bin/nocta-eye" 2>/dev/null || true
 pkill -f linux-wallpaperengine 2>/dev/null || true
 # Détecte la sortie physique actuelle (le port DP peut changer).
 root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"
