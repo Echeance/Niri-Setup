@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Liste au format JSON toutes les batteries détectées, sans rien supposer du matériel :
+#   [{"name":"PC","pct":87,"charging":false,"kind":"system"}, {"name":"DeathAdder V3 Pro","pct":64,...}]
+# Sources, dans l'ordre (doublons écartés par nom) :
+#   1. /sys/class/power_supply : batterie du portable (scope System) et périphériques HID USB/Bluetooth (scope Device :
+#      casques, souris, manettes…), pourcentage ou niveau approximatif (capacity_level) ;
+#   2. pilotes OpenRazer (/sys/bus/hid/drivers/razer*) : souris et casques Razer sans fil (charge_level 0-255) ;
+#   3. UPower : tout autre appareil qu'il connaît (claviers, souris Logitech, appareils Bluetooth…).
+# Utilisé par le widget eww « battery » (une pastille par batterie, masqué s'il n'y en a aucune).
+
+set -uo pipefail
+shopt -s nullglob
+SYS="${BATTERY_SYSFS:-/sys}"   # racine sysfs (tests)
+
+entries=()
+seen=" "
+
+add() { # nom pct charging kind
+    local name="$1" pct="$2" chg="$3" kind="$4" key
+    [[ "$pct" =~ ^[0-9]+$ ]] || return 0
+    (( pct > 100 )) && pct=100
+    key="$(tr '[:upper:]' '[:lower:]' <<< "$name" | tr -cd '[:alnum:]')"
+    [[ "$seen" == *" $key "* ]] && return 0
+    seen+="$key "
+    entries+=("$(jq -cn --arg n "$name" --argjson p "$pct" --argjson c "$chg" --arg k "$kind" \
+        '{name:$n, pct:$p, charging:$c, kind:$k}')")
+}
+
+short() { # nom lisible et court : sans marque répétée ni « (Wireless) »
+    sed -E 's/\((Wireless|Wired|Receiver|Dongle)\)//I; s/^(Razer|Logitech|Corsair|SteelSeries|HyperX) //I; s/ +$//' <<< "$1"
+}
+
+# 1. power_supply
+for d in "$SYS"/class/power_supply/*; do
+    [[ "$(cat "$d/type" 2>/dev/null)" == "Battery" ]] || continue
+    pct="$(cat "$d/capacity" 2>/dev/null)"
+    if [[ -z "$pct" ]]; then
+        case "$(cat "$d/capacity_level" 2>/dev/null)" in
+            Full) pct=100 ;; High) pct=80 ;; Normal) pct=60 ;; Low) pct=20 ;; Critical) pct=5 ;; *) continue ;;
+        esac
+    fi
+    st="$(cat "$d/status" 2>/dev/null)"
+    chg=false; [[ "$st" == "Charging" || "$st" == "Full" ]] && chg=true
+    if [[ "$(cat "$d/scope" 2>/dev/null)" == "Device" ]]; then
+        name="$(cat "$d/model_name" 2>/dev/null)"
+        add "$(short "${name:-$(basename "$d")}")" "$pct" "$chg" device
+    else
+        add "PC" "$pct" "$chg" system
+    fi
+done
+
+# 2. OpenRazer (chaque appareil expose plusieurs interfaces : une seule pastille par modèle)
+for f in "$SYS"/bus/hid/drivers/razer*/*/charge_level; do
+    d="$(dirname "$f")"
+    lvl="$(cat "$f" 2>/dev/null)"
+    [[ "$lvl" =~ ^[0-9]+$ ]] || continue
+    chg=false; [[ "$(cat "$d/charge_status" 2>/dev/null)" == "1" ]] && chg=true
+    # 0 sans charge : appareil en veille ou éteint (le pilote ne connaît pas le niveau)
+    (( lvl == 0 )) && [[ "$chg" == false ]] && continue
+    name="$(cat "$d/device_type" 2>/dev/null)"
+    add "$(short "${name:-Razer}")" $(( lvl * 100 / 255 )) "$chg" device
+done
+
+# 3. UPower
+if command -v upower >/dev/null; then
+    while read -r dev; do
+        [[ "$dev" == *DisplayDevice* || "$dev" == *line_power* ]] && continue
+        info="$(upower -i "$dev" 2>/dev/null)"
+        pct="$(awk -F: '/^ *percentage:/ { gsub(/[ %]/, "", $2); split($2, a, "."); print a[1]; exit }' <<< "$info")"
+        [[ -n "$pct" ]] || continue
+        grep -qE '^ *power supply: *yes' <<< "$info" && kind=system || kind=device
+        name="$(awk -F': *' '/^ *model:/ { print $2; exit }' <<< "$info")"
+        [[ "$kind" == system ]] && name="PC"
+        st="$(awk -F': *' '/^ *state:/ { print $2; exit }' <<< "$info")"
+        chg=false; [[ "$st" == "charging" || "$st" == "fully-charged" ]] && chg=true
+        add "$(short "${name:-$(basename "$dev")}")" "$pct" "$chg" "$kind"
+    done < <(upower -e 2>/dev/null)
+fi
+
+if (( ${#entries[@]} )); then
+    printf '%s\n' "${entries[@]}" | jq -cs .
+else
+    echo '[]'
+fi

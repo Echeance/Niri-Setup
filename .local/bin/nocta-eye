@@ -536,17 +536,27 @@ UNIFORMS = ("uRes", "uCell", "uGlyphs", "uTime", "uCenter", "uR", "uGaze", "uOpe
             "uScan", "glyphs")
 
 
+def _read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def battery_charging():
+    """Vrai si une batterie du PC lui-même (pas une souris ni un casque : scope Device) est en charge."""
     base = "/sys/class/power_supply"
     try:
-        for n in os.listdir(base):
-            p = os.path.join(base, n, "status")
-            if n.startswith("BAT") and os.path.exists(p):
-                with open(p) as f:
-                    if f.read().strip() in ("Charging", "Full"):
-                        return True
+        names = os.listdir(base)
     except OSError:
-        pass
+        return False
+    for n in names:
+        d = os.path.join(base, n)
+        if _read(d + "/type") != "Battery" or _read(d + "/scope") == "Device":
+            continue
+        if _read(d + "/status") in ("Charging", "Full"):
+            return True
     return False
 
 
@@ -567,6 +577,8 @@ class EyeWindow:
         win = Gtk.Window(application=app)
         LS.init_for_window(win)
         LS.set_namespace(win, "nocta-eye")
+        # calque de fond, SANS la règle niri place-within-backdrop : un calque placé dans le fond de la vue
+        # d'ensemble ignore toute entrée (le pointeur et les clics ne l'atteindraient plus)
         LS.set_layer(win, LS.Layer.BACKGROUND)
         for e in (LS.Edge.TOP, LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT):
             LS.set_anchor(win, e, True)

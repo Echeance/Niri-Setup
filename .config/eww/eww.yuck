@@ -1,9 +1,6 @@
-;; ---- Source batterie : adapte le chemin si besoin ----
-(defpoll battery_pct :interval "30s"
-  "cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || cat /sys/class/power_supply/corsair-void-*-battery/capacity 2>/dev/null || echo '0'")
-
-(defpoll mouse_battery :interval "30s"
-  "level=$(cat /sys/bus/hid/drivers/razermouse/*/charge_level 2>/dev/null | head -n1); if [ -n \"$level\" ]; then echo $((level * 100 / 255)); else echo '?'; fi")
+;; ---- Batteries : détectées automatiquement (portable, souris, casque, manette… ; voir battery-status) ----
+(defpoll batteries :interval "30s" :initial "[]"
+  "$HOME/.local/bin/battery-status")
 
 ;; ---- Clock : la lune ----
 (defwidget clock []
@@ -25,19 +22,17 @@
 
 ;; ---- Battery : discrète, capsule verre ----
 (defwidget battery []
-  (box :class "battery-pill" :orientation "h" :space-evenly false :valign "start"
-    (box :class "battery-entry" :orientation "h" :space-evenly false
-      (label :class "battery-glyph ${battery_pct < 20 ? "low" : "ok"}" :text "●")
-      (label :class "battery-pct" :text "${battery_pct}%"))
-    (box :class "battery-sep")
-    (box :class "battery-entry" :orientation "h" :space-evenly false
-      (label :class "battery-glyph ${mouse_battery < 20 ? "low" : "ok"}" :text "●")
-      (label :class "battery-pct" :text "${mouse_battery}%"))))
+  (box :class "battery-pill" :orientation "h" :space-evenly false :valign "start" :halign "end"
+       :visible {arraylength(batteries) > 0}
+    (for b in batteries
+      (box :class "battery-entry" :orientation "h" :space-evenly false :tooltip {b.name}
+        (label :class "battery-glyph ${b.pct < 20 ? "low" : "ok"}" :text {b.charging ? "ϟ" : "●"})
+        (label :class "battery-pct" :text "${b.pct}%")))))
 
 (defwindow battery
   :monitor 0
   :namespace "eww-battery"
-  :geometry (geometry :x "24px" :y "24px" :width "175px" :height "40px" :anchor "top right")
+  :geometry (geometry :x "24px" :y "24px" :width "40px" :height "40px" :anchor "top right")
   :stacking "bottom"
   :exclusive false
   :focusable false

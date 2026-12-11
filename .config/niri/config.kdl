@@ -646,11 +646,6 @@ layer-rule {
 }
 
 layer-rule {
-    match namespace="^nocta-eye$"
-    place-within-backdrop true
-}
-
-layer-rule {
     match namespace="^eww-clock$"
     place-within-backdrop true
 }

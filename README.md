@@ -33,11 +33,20 @@ The script:
 |---|---|
 | Compositor | `.config/niri/config.kdl`: animations (springs, "pop" window open/close), shadows, no gaps |
 | Monitors and animated wallpaper | `.local/bin/display-auto`, `nocta-eye`, `we-start`, `we-select` (Mod+B), `we-watch`, `wallpaper-output`, `.local/share/nocta-eye` |
-| Widgets and menus | `.config/eww`, `.config/rofi`, `.local/bin/appdrawer` (Mod+D), `powermenu` (Mod+P), `volumeosd` |
+| Widgets and menus | `.config/eww`, `.config/rofi`, `.local/bin/appdrawer` (Mod+D), `powermenu` (Mod+P), `volumeosd`, `battery-status` |
 | Shell | `.config/fish` (theme, abbreviations, fzf functions; type `aide`), `.config/starship.toml` |
 | Terminal | `.config/kitty/custom.conf`: Braise palette, transparency, tuned for 240 Hz |
 | System info | `.config/fastfetch/config.jsonc`, `.config/btop` |
 | Legacy | `.config/waybar`, `.config/mako`, `swww.service`, `bgselector`, `colorwaybar` |
+
+### Nothing hardcoded
+
+- **Batteries**: `battery-status` finds every battery itself: the laptop battery, USB and Bluetooth devices
+  (`/sys/class/power_supply`), Razer mice and headsets (OpenRazer driver) and anything UPower knows. The eww widget
+  shows one pill per battery (⚡ while charging, name on hover) and hides itself when there is none.
+- **Monitor**: the wallpaper output and the refresh rate are read from niri (`wallpaper-output`, `display-auto`).
+- **Steam**: the Wallpaper Engine Workshop folder is found in a native, `~/.steam` or Flatpak install, or in any
+  other Steam library listed in `libraryfolders.vdf`.
 
 ### Nocta Œil (default wallpaper)
 

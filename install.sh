@@ -29,7 +29,7 @@ PKGS_REPO=(
     wl-clipboard pipewire wireplumber pipewire-pulse easyeffects
     kitty fish starship fastfetch eza bat fzf fd ripgrep btop duf trash-cli tealdeer neovim
     ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols
-    gtk4 gtk4-layer-shell python-gobject python-opengl python-pillow
+    gtk4 gtk4-layer-shell python-gobject python-opengl python-pillow upower
 )
 PKGS_AUR=(
     eww awww linux-wallpaperengine-git bibata-cursor-theme-bin
@@ -130,7 +130,7 @@ if (( ! DRY_RUN )); then
 fi
 ok "chemins de niri adaptés à $HOME"
 
-run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto,nocta-eye}
+run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto,nocta-eye,battery-status}
 ok "scripts rendus exécutables"
 
 # kitty : garder le kitty.conf existant, y ajouter la palette Braise
@@ -174,6 +174,21 @@ if command -v systemctl >/dev/null; then
     for s in overviewlistener.service swww.service; do
         run systemctl --user enable "$s" >/dev/null 2>&1 && ok "$s activé" || warn "$s non activé"
     done
+fi
+
+# Appliquer tout de suite dans la session niri en cours : fond d'écran et widgets eww
+if pgrep -x niri >/dev/null && (( ! DRY_RUN )); then
+    pkill -x linux-wallpaper 2>/dev/null || true
+    pkill -f "/.local/bin/nocta-eye" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6; do
+        pgrep -x linux-wallpaper >/dev/null || pgrep -f "/.local/bin/nocta-eye" >/dev/null || break
+        sleep 0.5
+    done
+    setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &
+    ok "fond d'écran relancé"
+    if command -v eww >/dev/null && eww ping >/dev/null 2>&1; then
+        eww reload >/dev/null 2>&1 && ok "widgets eww rechargés" || warn "eww reload a échoué"
+    fi
 fi
 
 # ── 4. Shell par défaut ────────────────────────────────────────
