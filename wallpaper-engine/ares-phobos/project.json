@@ -1,0 +1,71 @@
+{
+  "contentrating": "Everyone",
+  "description": "Mars, l'astre d'Arès, et ses fils la Peur et la Terreur. Transits, météores, constellation du dieu ; glissez pour faire tourner la planète.\n\nPhobos & Deimos — Mars, Ares' planet, with his sons Fear and Terror. Transits, meteors, the god's constellation; drag to spin the planet.\n\nROM Ares (RedMagic 10 Air) — même shader que le fond d'écran du téléphone.",
+  "file": "index.html",
+  "general": {
+    "properties": {
+      "schemecolor": {
+        "order": 0,
+        "text": "ui_browse_properties_scheme_color",
+        "type": "color",
+        "value": "1 0.267 0.220"
+      },
+      "ascii": {
+        "order": 2,
+        "text": "ASCII",
+        "type": "bool",
+        "value": false
+      },
+      "fps": {
+        "order": 3,
+        "text": "Images/s max",
+        "type": "slider",
+        "min": 10,
+        "max": 144,
+        "step": 1,
+        "fraction": false,
+        "value": 60
+      },
+      "palette": {
+        "order": 1,
+        "text": "Palette",
+        "type": "combo",
+        "value": "sang",
+        "options": [
+          {
+            "label": "Sang & Fer",
+            "value": "sang"
+          },
+          {
+            "label": "Airain",
+            "value": "airain"
+          },
+          {
+            "label": "Torche",
+            "value": "torche"
+          },
+          {
+            "label": "Thrace",
+            "value": "thrace"
+          },
+          {
+            "label": "Pourpre",
+            "value": "pourpre"
+          },
+          {
+            "label": "Phobos",
+            "value": "phobos"
+          }
+        ]
+      }
+    }
+  },
+  "preview": "preview.jpg",
+  "tags": [
+    "Fantasy",
+    "Abstract"
+  ],
+  "title": "ARES — Phobos & Deimos",
+  "type": "web",
+  "visibility": "private"
+}

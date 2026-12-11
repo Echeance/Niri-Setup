@@ -1,0 +1,333 @@
+// ARES — thèmes animés : en-tête commun à toutes les scènes (AGSL, Android 13+).
+// Assemblage : common.agsl + scene_<id>.agsl + out_direct.agsl | out_ascii.agsl (AresRenderer / ares_preview.py /
+// Niri-Setup ares-wallpaper / Wallpaper Engine). Une scène définit :  float3 scene(float2 px, out float dir)
+//   px  : position en pixels (origine en haut à gauche) ;
+//   dir : angle écran (y vers le haut) d'une structure fine (fibre, crin, rayure) pour les glyphes - / | \,
+//         ou -10 si aucune (seule la sortie ASCII s'en sert).
+// Couleurs en linéaire approximatif 0..1. Le noir reste noir (OLED) : rien n'est dessiné hors des sujets.
+// Note : pow(x, y) indéfini pour x < 0 → toujours sq() ou abs().
+
+uniform float2 uRes;       // taille de la surface (px)
+uniform float2 uCell;      // cellule ASCII (px) ; donnée aussi en mode normal (grain des effets)
+uniform float uTime;       // secondes
+uniform float uFade;       // 0..1 opacité globale (défilement des pages)
+uniform float uSeed;
+
+// palette Arès (ares_palettes.py) — couleurs 0..1
+uniform float3 uAcc;       // accent (le sang)
+uniform float3 uDeep;      // accent sombre
+uniform float3 uMetal;     // métal secondaire (fer, bronze, acier…)
+uniform float3 uHot;       // reflets chauds, incandescence
+uniform float3 uInk;       // « Lune » (blanc chaud)
+
+// interaction (AresBrain / EyeBrain)
+uniform float4 uTouch;     // x, y (px), appui 0..1 (lissé), durée d'appui (s)
+uniform float2 uLook;      // pointeur lissé, -1..1 par rapport au centre de la scène (x droite, y haut)
+uniform float uEnergy;     // 0..1 excitation (monte avec les gestes, redescend seule)
+uniform float2 uSpin;      // glissé cumulé (rad) : rotation, inclinaison
+uniform float4 uRipple;    // onde de choc : centre (px), âge (s), force 0..1 (0 = aucune)
+uniform float uScan;       // 0..1 balayage (déverrouillage), < 0 = aucun
+uniform float uGlitch;     // 0..1
+uniform float uHeart;      // 0..1 battement (en charge)
+uniform float uNight;      // 0..1 nuit (23 h - 6 h)
+uniform float uStory;      // horloge du récit (s) : avance avec le temps, un tap saute à l'événement suivant
+
+const float PI = 3.14159265;
+const float TAU = 6.2831853;
+
+float sq(float x) { return x * x; }
+
+float hash21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float2 hash22(float2 p) {
+    float n = hash21(p);
+    return float2(n, hash21(p + n * 17.17));
+}
+
+// bruit de valeur, périodique en x (période px) pour les coordonnées angulaires
+float vnoiseP(float2 p, float px) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float i0 = mod(i.x, px);
+    float i1 = mod(i.x + 1.0, px);
+    float a = hash21(float2(i0, i.y));
+    float b = hash21(float2(i1, i.y));
+    float c = hash21(float2(i0, i.y + 1.0));
+    float d = hash21(float2(i1, i.y + 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float vnoise(float2 p) { return vnoiseP(p, 1000.0); }
+
+float fbm(float2 p) {
+    float s = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + float2(17.1, 9.2);
+        a *= 0.5;
+    }
+    return s;
+}
+
+float fbm5(float2 p) {
+    float s = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + float2(3.1, 7.7);
+        a *= 0.5;
+    }
+    return s;
+}
+
+float2 rot2(float2 p, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+// distances signées 2D (unités libres)
+float sdCircle(float2 p, float r) { return length(p) - r; }
+
+float sdBox(float2 p, float2 b) {
+    float2 d = abs(p) - b;
+    return length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+float sdSegment(float2 p, float2 a, float2 b) {
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+// ellipse approchée (assez juste pour des contours)
+float sdEllipse(float2 p, float2 r) {
+    float k0 = length(p / r);
+    float k1 = length(p / (r * r));
+    return k0 * (k0 - 1.0) / max(k1, 1e-4);
+}
+
+float fill(float d, float aa) { return 1.0 - smoothstep(-aa, aa, d); }
+
+// métal poli : éclairage simple Blinn + reflet d'environnement en bandes (studio sombre)
+float3 metalShade(float3 base, float3 n, float3 l, float rough, float3 hot, float heat) {
+    float3 v = float3(0.0, 0.0, 1.0);
+    float3 h = normalize(l + v);
+    float dif = max(dot(n, l), 0.0);
+    float spe = pow(max(dot(n, h), 0.0), mix(90.0, 12.0, rough));
+    float3 r = reflect(-v, n);
+    float env = 0.5 + 0.5 * sin(r.y * 5.0 + r.x * 1.3);       // bandes d'horizon
+    env = 0.25 + 0.75 * smoothstep(0.35, 0.95, env);
+    float3 c = base * (0.10 + 0.70 * dif) * (0.55 + 0.45 * env) + float3(1.0) * spe * (1.0 - rough) * 0.9;
+    // incandescence (métal chauffé) : rouge sombre → accent → chaud
+    float3 glowC = mix(mix(uDeep, uAcc, smoothstep(0.15, 0.6, heat)), hot, smoothstep(0.6, 1.0, heat));
+    return mix(c, glowC * (0.6 + 0.6 * heat), smoothstep(0.05, 0.9, heat) * 0.85);
+}
+
+// ---- casque corinthien vu de face (même dessin que l'emblème ARES, scripts/da/ares_emblem.py) ----
+// p : y vers le haut, casque de hauteur ~2 (sommet du timbre y≈0.95, pointe des couvre-joues y≈-1.05).
+// Renvoie la distance (approchée) au métal (négative dedans) ; `hole` = distance aux ouvertures (négative dedans).
+float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float helmetOutline(float y) {
+    // demi-largeur extérieure du casque à la hauteur y
+    float dome = 0.665 * sqrt(max(0.0, 1.0 - sq((y - 0.16) / 0.80)));
+    float flare = 0.665 + 0.035 * exp(-sq((y + 0.32) / 0.22));                 // couvre-joue qui s'évase
+    float k = clamp((-0.30 - y) / 0.75, 0.0, 1.0);                              // 0 en haut des joues → 1 à la pointe
+    float cheek = flare * pow(max(1.0 - k * k, 0.0), 0.62) + 0.14 * k;
+    return y > 0.16 ? dome : (y > -0.30 ? max(dome, flare) : cheek);
+}
+
+float sdHelmet(float2 p, out float hole) {
+    float2 q = float2(abs(p.x), p.y);
+    float body = (q.x - helmetOutline(q.y)) * 0.85;
+    // bas en pointe : les couvre-joues se terminent en pointes près de la fente
+    body = max(body, max(q.y - 0.96, -(q.y + 1.05 - 1.35 * max(0.15 - q.x, 0.0))));
+    // œil : lentille (intersection de deux cercles) inclinée, coin extérieur relevé
+    float2 e = rot2(q - float2(0.315, 0.035), -0.24);
+    float lens = max(length(e - float2(0.0, -0.33)) - 0.42, length(e - float2(0.0, 0.33)) - 0.42);
+    // passage le long du nasal, puis fente de la bouche qui s'élargit vers le bas
+    float pass = sdBox(q - float2(0.078, -0.105), float2(0.028, 0.080));
+    float sw = 0.028 + 0.030 * smoothstep(-0.25, -1.0, q.y);
+    float slit = sdBox(q - float2(0.0, -0.62), float2(sw, 0.47));
+    float open = smin(smin(lens, pass, 0.05), slit, 0.06);
+    // nasal : plein, arrondi en bas
+    float nw = 0.052 - 0.014 * smoothstep(0.05, -0.18, q.y);
+    float nasal = max(q.x - nw, max(q.y - 0.12, -0.17 - q.y));
+    nasal = min(nasal, length(q - float2(0.0, -0.17)) - nw * 0.8);
+    open = max(open, -nasal);
+    hole = open;
+    return max(body, -open);
+}
+
+// crête de feu au-dessus du casque (même repère) : éventail terminé en langues de flamme animées
+float sdCrest(float2 p, float t) {
+    float2 q = p - float2(0.0, 0.92);
+    float a = atan(q.x, q.y);                      // 0 = vertical
+    float r = length(q);
+    float tongues = 0.10 * sin(a * 9.0 + sin(t * 3.0 + a * 4.0) * 0.8) + 0.04 * sin(a * 23.0 - t * 5.0);
+    float outer = 0.62 + tongues - 0.18 * sq(a);
+    float d = max(r - outer, abs(a) - 1.15);
+    return max(d, 0.06 - r);
+}
+
+// ======================= guerriers (silhouettes animées, style figures noires) =======================
+// Repère d'une figure : pieds en y=0, sommet de la crête y≈1,08, face à droite si facing=+1. Une POSTURE = 12 angles
+// rangés dans 3 float4 :  A = (torse, tête, bras_lance_haut, bras_lance_bas)
+//                         B = (angle_lance, bras_bouclier_haut, bras_bouclier_bas, cuisse_avant)
+//                         C = (jambe_avant, cuisse_arrière, jambe_arrière, accroupi)
+// Membres : angle 0 = vers le bas, +π/2 = vers l'avant, π = vers le haut ; segment bas relatif au segment haut.
+// Lance : angle absolu, 0 = horizontale vers l'avant, + = pointe vers le haut.
+
+void poseGuard(out float4 A, out float4 B, out float4 C) {     // garde haute, lance au-dessus de l'épaule
+    A = float4(0.10, 0.05, 2.55, -2.05); B = float4(-0.18, 0.75, 1.15, 0.42); C = float4(-0.55, -0.32, 0.30, 0.04);
+}
+void poseLunge(out float4 A, out float4 B, out float4 C) {     // fente : la lance frappe
+    A = float4(0.38, 0.10, 1.75, -0.15); B = float4(-0.05, 0.55, 1.35, 0.95); C = float4(-0.75, -0.65, 0.20, 0.10);
+}
+void poseBlock(out float4 A, out float4 B, out float4 C) {     // parade : bouclier haut, corps en retrait
+    A = float4(-0.08, -0.05, 2.30, -2.20); B = float4(0.25, 1.55, 0.60, 0.30); C = float4(-0.45, -0.15, 0.55, 0.08);
+}
+void poseHit(out float4 A, out float4 B, out float4 C) {       // touché : recul, bras ouverts
+    A = float4(-0.45, -0.35, 2.75, -0.80); B = float4(0.80, -0.30, 0.50, 0.75); C = float4(-0.20, -0.55, 0.65, 0.02);
+}
+void poseOverhead(out float4 A, out float4 B, out float4 C) {  // coup de haut en bas
+    A = float4(0.30, 0.15, 2.95, -0.60); B = float4(-0.65, 0.80, 1.05, 0.70); C = float4(-0.60, -0.45, 0.25, 0.12);
+}
+void poseFallen(out float4 A, out float4 B, out float4 C) {    // à genoux, vaincu
+    A = float4(0.55, 0.45, 0.35, -0.30); B = float4(-1.30, 0.50, 0.90, 1.50); C = float4(-1.50, 0.05, -1.45, 0.25);
+}
+
+float sdCapsuleT(float2 p, float2 a, float2 b, float ra, float rb) {
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - mix(ra, rb, h);
+}
+
+float2 limbDir(float a, float facing) { return float2(sin(a) * facing, -cos(a)); }
+
+// Distance à la silhouette (corps + armes). kind : 0 hoplite (Arès, Diomède…), 1 déesse en armes (Athéna : péplos,
+// haute crête, lance, bouclier), 2 Héraclès (mufle de lion, massue, sans crête).
+// spearOut / shieldOut : distances séparées (incisions, reflets) ; incOut : incisions (lignes gravées) à l'intérieur.
+float warrior(float2 p, float facing, float kind, float4 A, float4 B, float4 C, out float spearOut,
+              out float shieldOut, out float incOut) {
+    float crouch = C.w;
+    float2 pelvis = float2(0.0, 0.50 - crouch);
+    // jambes d'abord : la figure est recalée pour que le pied le plus bas touche le sol
+    float2 kneeF = pelvis + limbDir(B.w, facing) * 0.25;
+    float2 footF = kneeF + limbDir(B.w + C.x, facing) * 0.25;
+    float2 kneeB = pelvis + limbDir(C.y, facing) * 0.25;
+    float2 footB = kneeB + limbDir(C.y + C.z, facing) * 0.25;
+    float lift = -min(min(footF.y, footB.y), min(kneeF.y, kneeB.y) + 0.0);
+    float2 L = float2(0.0, lift);
+    pelvis += L; kneeF += L; footF += L; kneeB += L; footB += L;
+    float2 up = float2(sin(A.x) * facing, cos(A.x));
+    float2 chest = pelvis + up * 0.30;
+    float2 neck = chest + up * 0.05;
+    float2 headC = neck + float2(sin(A.x + A.y) * facing, cos(A.x + A.y)) * 0.072;
+    float2 sh = chest - up * 0.015;
+    float2 elS = sh + limbDir(A.z, facing) * 0.16;
+    float2 haS = elS + limbDir(A.z + A.w, facing) * 0.15;
+    float2 elH = sh + limbDir(B.y, facing) * 0.15;
+    float2 haH = elH + limbDir(B.y + B.z, facing) * 0.14;
+    float2 fwd = float2(facing, 0.0);
+
+    // torse en V : taille fine, poitrine large (cuirasse musclée)
+    float d = sdCapsuleT(p, pelvis + up * 0.02, chest - up * 0.03, 0.040, 0.078);
+    d = min(d, sdCapsuleT(p, chest - up * 0.035 - fwd * 0.03, chest - up * 0.035 + fwd * 0.03, 0.062, 0.062));
+    d = min(d, sdCapsuleT(p, pelvis - up * 0.03, pelvis + up * 0.05, 0.068, 0.050));          // ptéryges
+    d = min(d, sdCapsuleT(p, neck - up * 0.02, neck + up * 0.02, 0.026, 0.026));
+    float headR = kind > 1.5 ? 0.075 : 0.060;
+    d = min(d, length(p - headC) - headR);
+    // nasal / visière : petite avancée du casque vers l'avant
+    d = min(d, sdCapsuleT(p, headC + fwd * 0.02 - float2(0.0, 0.02), headC + fwd * 0.062 - float2(0.0, 0.045), 0.016, 0.010));
+    if (kind < 1.5) {
+        // crête : demi-ellipse sur le casque, vers l'arrière ; plus haute pour Athéna
+        float2 cq = p - (headC + float2(-0.012 * facing, 0.048));
+        cq = rot2(cq, -(A.x + A.y) * facing * 0.6);
+        float2 cr = kind > 0.5 ? float2(0.095, 0.095) : float2(0.110, 0.058);
+        float crest = max(sdEllipse(cq - float2(-0.04 * facing, 0.0), cr), -cq.y);
+        d = min(d, crest);
+        d = min(d, sdSegment(p, headC + float2(0.0, 0.04), headC + float2(0.0, 0.07)) - 0.008);
+    } else {
+        // mufle de lion : oreilles + mâchoire sur le front, peau qui tombe dans le dos
+        d = min(d, length(p - (headC + float2(-0.03 * facing, 0.065))) - 0.022);
+        d = min(d, length(p - (headC + float2(0.035 * facing, 0.062))) - 0.020);
+        d = min(d, sdCapsuleT(p, headC - fwd * 0.05, chest - fwd * 0.07 - up * 0.10, 0.045, 0.030));
+    }
+    // jambes (cuisses pleines, mollets, pieds vers l'avant)
+    d = min(d, sdCapsuleT(p, pelvis, kneeF, 0.048, 0.030));
+    d = min(d, sdCapsuleT(p, kneeF, footF, 0.033, 0.018));
+    d = min(d, sdCapsuleT(p, footF, footF + fwd * 0.055, 0.016, 0.010));
+    d = min(d, sdCapsuleT(p, pelvis, kneeB, 0.048, 0.030));
+    d = min(d, sdCapsuleT(p, kneeB, footB, 0.033, 0.018));
+    d = min(d, sdCapsuleT(p, footB, footB + fwd * 0.055, 0.016, 0.010));
+    if (kind > 0.5 && kind < 1.5) {
+        // péplos : robe trapèze de la taille aux chevilles, ourlet qui bouge
+        float2 sq = p - pelvis;
+        float hy = clamp(-sq.y / max(pelvis.y, 0.1), 0.0, 1.0);
+        float hem = max(footF.y, footB.y) * 0.0 + 0.03 + 0.01 * sin(p.x * 60.0 + uTime * 3.0);
+        float wdt = 0.07 + 0.11 * hy;
+        float midx = mix(0.0, (footF.x + footB.x) * 0.5 - pelvis.x, hy);
+        float dress = max(abs(sq.x - midx) - wdt, max(sq.y - 0.04, hem - p.y));
+        d = min(d, dress);
+    }
+    // bras
+    d = min(d, sdCapsuleT(p, sh, elS, 0.033, 0.024));
+    d = min(d, sdCapsuleT(p, elS, haS, 0.025, 0.019));
+    d = min(d, sdCapsuleT(p, sh, elH, 0.033, 0.024));
+    d = min(d, sdCapsuleT(p, elH, haH, 0.025, 0.019));
+    float2 sd = float2(cos(B.x) * facing, sin(B.x));
+    float spear;
+    float shield = 10.0;
+    float inc = 10.0;
+    if (kind < 1.5) {
+        // lance à pointe en feuille
+        float2 s0 = haS - sd * 0.36;
+        float2 s1 = haS + sd * 0.50;
+        spear = sdSegment(p, s0, s1) - 0.009;
+        float2 tq = p - s1;
+        float along = dot(tq, sd);
+        float across = abs(dot(tq, float2(-sd.y, sd.x)));
+        float k = clamp(along / 0.12, 0.0, 1.0);
+        float tip = max(across - 0.028 * sin(k * PI * 0.95) * (1.0 - k * 0.4), max(-along, along - 0.12));
+        spear = min(spear, tip);
+        // aspis tenue devant (Athéna : avec le gorgonéion en incision)
+        float2 shC = haH + float2(0.035 * facing, 0.0);
+        shield = length(p - shC) - 0.165;
+        inc = abs(length(p - shC) - 0.135) - 0.006;
+        inc = min(inc, abs(length(p - shC) - (kind > 0.5 ? 0.06 : 0.045)) - 0.005);
+    } else {
+        // massue noueuse
+        float2 s0 = haS - sd * 0.06;
+        float2 s1 = haS + sd * 0.42;
+        spear = sdCapsuleT(p, s0, s1, 0.014, 0.040);
+        float2 kq = p - s1 * 0.6 - s0 * 0.4;
+        spear -= 0.006 * sin(dot(kq, sd) * 90.0);
+        inc = abs(sdCapsuleT(p, s0, s1, 0.004, 0.016)) - 0.003;
+    }
+    spearOut = spear;
+    shieldOut = shield;
+    // ceinture
+    inc = min(inc, max(abs(dot(p - pelvis, up) - 0.06) - 0.005, length(p - pelvis) - 0.075));
+    incOut = inc;
+    return min(min(d, spear), shield);
+}
+
+// mélange de deux postures
+void poseMix(float4 A0, float4 B0, float4 C0, float4 A1, float4 B1, float4 C1, float t,
+             out float4 A, out float4 B, out float4 C) {
+    float s = t * t * (3.0 - 2.0 * t);
+    A = mix(A0, A1, s); B = mix(B0, B1, s); C = mix(C0, C1, s);
+}

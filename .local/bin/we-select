@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Liste Nocta Œil puis les wallpapers Wallpaper Engine souscrits (Steam Workshop) via rofi,
+# Liste les thèmes ARES (6 scènes × normal/ASCII) puis les wallpapers Wallpaper Engine souscrits (Steam Workshop) via rofi,
 # avec preview miniature, et enregistre le choix pour un lancement automatique (we-start).
 
 set -euo pipefail
@@ -31,12 +31,19 @@ CONFIG_FILE="$CONFIG_DIR/current"
 
 mkdir -p "$CONFIG_DIR"
 
-NOCTA_PREVIEW="$HOME/.local/share/nocta-eye/preview.png"
+ARES_PREVIEWS="$HOME/.local/share/ares/previews"
+# scène|nom affiché (même ordre que la ROM)
+ARES_SCENES=("eye|L'Œil d'Arès" "aspis|L'Aspis" "heaume|Le Heaume" "lune|La Lune de sang" "phobos|Phobos & Deimos" "amphore|L'Amphore")
 
 # Construit les entrées rofi au format "Titre\0icon\x1f/chemin/preview.jpg"
 build_entries() {
-    # Nocta Œil, fond ASCII interactif (toujours disponible, sans Steam)
-    printf 'Nocta Œil (nocta-eye)\0icon\x1f%s\n' "$NOCTA_PREVIEW"
+    # Thèmes ARES (ares-wallpaper : interactifs, sans Steam) ; palette : ares-theme
+    local e sid name
+    for e in "${ARES_SCENES[@]}"; do
+        sid="${e%%|*}"; name="${e#*|}"
+        printf 'ARES — %s (ares:%s:direct)\0icon\x1f%s\n' "$name" "$sid" "$ARES_PREVIEWS/${sid}_direct.jpg"
+        printf 'ARES — %s · ASCII (ares:%s:ascii)\0icon\x1f%s\n' "$name" "$sid" "$ARES_PREVIEWS/${sid}_ascii.jpg"
+    done
     [ -n "$WORKSHOP_DIR" ] && [ -d "$WORKSHOP_DIR" ] || return 0
     for dir in "$WORKSHOP_DIR"/*/; do
         [ -d "$dir" ] || continue
@@ -80,13 +87,13 @@ if [ -z "$choice" ]; then
     exit 0
 fi
 
-# Nocta Œil
-if [[ "$choice" == *"(nocta-eye)" ]]; then
-    echo "nocta-eye" > "$CONFIG_FILE"
+# Thème ARES
+if [[ "$choice" =~ \((ares:[a-z]+:(direct|ascii))\)$ ]]; then
+    echo "${BASH_REMATCH[1]}" > "$CONFIG_FILE"
     pkill -x linux-wallpaper 2>/dev/null || true
-    pkill -f "/.local/bin/nocta-eye" 2>/dev/null || true
+    pkill -f "/.local/bin/ares-wallpaper" 2>/dev/null || true
     setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &
-    notify-send "Fond d'écran" "Nocta Œil"
+    notify-send "Fond d'écran" "${choice% (*}"
     exit 0
 fi
 
@@ -102,7 +109,7 @@ echo "$id" > "$CONFIG_FILE"
 notify-send "Wallpaper Engine" "Fond enregistré : $choice"
 
 # Lance immédiatement le nouveau fond (sans attendre le prochain redémarrage)
-pkill -f "/.local/bin/nocta-eye" 2>/dev/null || true
+pkill -f "/.local/bin/ares-wallpaper" 2>/dev/null || true
 pkill -f linux-wallpaperengine 2>/dev/null || true
 # Détecte la sortie physique actuelle (le port DP peut changer).
 root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"

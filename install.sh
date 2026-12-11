@@ -130,7 +130,7 @@ if (( ! DRY_RUN )); then
 fi
 ok "chemins de niri adaptés à $HOME"
 
-run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto,nocta-eye,battery-status}
+run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto,nocta-eye,ares-wallpaper,ares-theme,battery-status}
 ok "scripts rendus exécutables"
 
 # kitty : garder le kitty.conf existant, y ajouter la palette Braise
@@ -156,16 +156,17 @@ fi
 # Dossiers attendus par les scripts
 run mkdir -p "$HOME/Pictures/wallpapers" "$HOME/Pictures/Screenshots" "$HOME/.config/wallpaperengine"
 
-# Fond d'écran par défaut : Nocta Œil (l'ancien choix Wallpaper Engine est sauvegardé ; Mod+B pour changer)
+# Fond d'écran par défaut : L'Œil d'Arès (l'ancien choix Wallpaper Engine est sauvegardé ; Mod+B pour changer ;
+# un thème ARES déjà choisi est gardé)
 we_cur="$HOME/.config/wallpaperengine/current"
-if [[ "$(cat "$we_cur" 2>/dev/null)" != "nocta-eye" ]]; then
+if [[ "$(cat "$we_cur" 2>/dev/null)" != nocta-eye && "$(cat "$we_cur" 2>/dev/null)" != ares:* ]]; then
     if [[ -s "$we_cur" ]]; then
         run mkdir -p "$BACKUP_DIR/.config/wallpaperengine"
         run cp "$we_cur" "$BACKUP_DIR/.config/wallpaperengine/current"
     fi
-    (( DRY_RUN )) || echo "nocta-eye" > "$we_cur"
+    (( DRY_RUN )) || echo "ares:eye:ascii" > "$we_cur"
 fi
-ok "fond d'écran par défaut : Nocta Œil"
+ok "fond d'écran par défaut : thème ARES"
 
 # ── 3. Services ────────────────────────────────────────────────
 step "Services"
@@ -179,9 +180,9 @@ fi
 # Appliquer tout de suite dans la session niri en cours : fond d'écran et widgets eww
 if pgrep -x niri >/dev/null && (( ! DRY_RUN )); then
     pkill -x linux-wallpaper 2>/dev/null || true
-    pkill -f "/.local/bin/nocta-eye" 2>/dev/null || true
+    pkill -f "/.local/bin/ares-wallpaper" 2>/dev/null || true
     for _ in 1 2 3 4 5 6; do
-        pgrep -x linux-wallpaper >/dev/null || pgrep -f "/.local/bin/nocta-eye" >/dev/null || break
+        pgrep -x linux-wallpaper >/dev/null || pgrep -f "/.local/bin/ares-wallpaper" >/dev/null || break
         sleep 0.5
     done
     setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &

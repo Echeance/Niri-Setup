@@ -1,0 +1,50 @@
+// ARES — sortie normale : la scène est calculée à chaque pixel. Effets partagés (onde de choc, balayage, glitch),
+// tramage léger (pas de bandes sur l'OLED), le noir reste noir.
+
+half4 main(float2 fragCoord) {
+    float2 px = fragCoord;
+    // glitch : bandes horizontales décalées
+    float tq = floor(uTime * 14.0);
+    float band = floor(px.y / (uCell.y * 1.5));
+    if (hash21(float2(band, tq)) < uGlitch * 0.10) {
+        px.x += (hash21(float2(tq, band)) - 0.5) * 30.0 * uGlitch * uCell.x;
+    }
+    float R = min(uRes.x, uRes.y) * 0.40;
+    float ringE = 0.0;
+    if (uRipple.w > 0.001) {
+        float2 rv = (px - uRipple.xy) / R;
+        float rd = length(rv);
+        float front = uRipple.z * 2.6;
+        float fade = uRipple.w * (1.0 - smoothstep(0.0, 1.6, uRipple.z));
+        ringE = exp(-sq((rd - front) / 0.10)) * fade;
+        px -= (rv / max(rd, 1e-3)) * ringE * 0.06 * R;      // réfraction légère
+    }
+
+    float dir = -10.0;
+    float3 c = scene(px, dir);
+
+    // glitch chromatique : canaux décalés sur les bandes touchées
+    if (uGlitch > 0.05 && hash21(float2(band, tq + 3.0)) < uGlitch * 0.2) {
+        c = float3(c.r * 1.3, c.g * 0.6, c.b * 0.9);
+    }
+    if (ringE > 0.02) {
+        c += uAcc * ringE * 0.22 + uHot * sq(ringE) * 0.10;
+    }
+    if (uScan >= 0.0) {
+        float dy = uScan * uRes.y - px.y;
+        float line = exp(-sq(dy / (uCell.y * 0.6)));
+        float trail = dy > 0.0 ? exp(-dy / (uCell.y * 6.0)) * 0.25 : 0.0;
+        c += uAcc * (line + trail * (0.6 + 0.4 * hash21(floor(px / uCell) + floor(uTime * 20.0))));
+    }
+    c = max(c, float3(0.0));
+    float mx = max(max(c.r, c.g), c.b);
+    if (mx < 0.004) {
+        return half4(0.0);
+    }
+    // compression douce des hautes lumières (garde la teinte) + tramage
+    float k = mx > 1.0 ? (1.0 + (mx - 1.0) * 0.25) / mx : 1.0;
+    c *= k;
+    c += (hash21(fragCoord + fract(uTime) * 61.0) - 0.5) / 255.0;
+    c = clamp(c, 0.0, 1.0) * uFade;
+    return half4(half3(c), 1.0);
+}

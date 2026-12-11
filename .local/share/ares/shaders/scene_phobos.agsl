@@ -1,0 +1,263 @@
+// ARES — scène « Phobos & Deimos » : Mars, l'astre d'Arès, et ses deux fils, la Peur (Phobos) et la Terreur
+// (Deimos), qui tournent autour de lui sur des orbites gravées comme sur un astrolabe d'airain.
+// Récit (STORY s) : transits de Phobos (son ombre court sur la planète) toutes les 10 s, transit de Deimos à 21 s,
+// pluie de météores 13-19 s (traînées, impacts sur la face nocturne), 24-29 s : la constellation d'Arès s'embrase
+// au-dessus de la planète, l'atmosphère rougit, une onde de colère part du disque. Glisser = faire tourner la planète
+// (uSpin.x) et l'incliner (uSpin.y) ; un tap saute à l'événement suivant.
+// Uniformes propres : uCenter (centre de Mars, px), uR (rayon de Mars, px).
+
+uniform float2 uCenter;
+uniform float uR;
+
+const float STORY = 30.0;
+
+// bruit continu sur la sphère (fonction du point 3D : pas de couture)
+float sphNoise(float3 q, float f) {
+    return fbm(float2(q.x * 1.7 + q.z * 0.8, q.y * 1.9 - q.z * 1.1) * f)
+         + 0.5 * fbm(float2(q.z * 2.3 + 5.0, q.x * 2.1 - q.y) * f);
+}
+
+// gradient de relief d'un champ de cratères 2D (une cellule, pas de voisins : rayons < 0,35 cellule)
+float2 crater2(float2 uv, float seed) {
+    float2 c = floor(uv);
+    if (hash21(c + seed) < 0.40) return float2(0.0);
+    float2 f = fract(uv) - 0.5 - (hash22(c + seed) - 0.5) * 0.3;
+    float rad = 0.12 + 0.20 * hash21(c + seed + 7.0);
+    float r = length(f) / rad;
+    float dh = r < 1.0 ? 1.4 * r : -1.8 * exp(-(r - 1.0) * 5.0) * step(r, 2.2);
+    return normalize(f + 1e-5) * dh;
+}
+
+// gradient 3D triplanaire (sans couture) à deux échelles
+float3 craterGrad(float3 q) {
+    float3 a = abs(q);
+    float3 g = float3(0.0);
+    for (int k = 0; k < 2; k++) {
+        float f = k == 0 ? 7.0 : 17.0;
+        float w = k == 0 ? 0.10 : 0.05;
+        float2 gz = crater2(q.xy * f, 1.0 + float(k)) * a.z;
+        float2 gx = crater2(q.zy * f, 5.0 + float(k)) * a.x;
+        float2 gy = crater2(q.xz * f, 9.0 + float(k)) * a.y;
+        g += (float3(gz.x, gz.y, 0.0) + float3(0.0, gx.y, gx.x) + float3(gy.x, 0.0, gy.y)) * w;
+    }
+    return g;
+}
+
+float3 rotY(float3 v, float a) { float c = cos(a); float s = sin(a); return float3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
+float3 rotX(float3 v, float a) { float c = cos(a); float s = sin(a); return float3(v.x, c * v.y - s * v.z, s * v.y + c * v.z); }
+
+// position (écran, unités de Mars) et profondeur d'une lune ; e = (demi-axe x, demi-axe y, décalage y)
+float3 moonPos(float a, float3 e) {
+    return float3(e.x * cos(a), e.z + e.y * sin(a), sin(a));   // z > 0 : devant la planète
+}
+
+// lune irrégulière ombrée ; renvoie couleur (a = couverture)
+float4 moon(float2 p, float2 c, float rad, float seed, float3 L, float3 tint) {
+    float2 d = (p - c) / rad;
+    float ang = atan(d.y, d.x);
+    float shape = 1.0 + 0.10 * sin(ang * 2.0 + seed) + 0.06 * sin(ang * 3.0 + seed * 2.3) + 0.04 * sin(ang * 5.0 + seed);
+    float2 de = d * float2(1.0, 1.28);
+    float rr = length(de) / shape;
+    if (rr > 1.0) return float4(0.0);
+    float z = sqrt(max(0.0, 1.0 - rr * rr));
+    float3 n = normalize(float3(de / shape, z));
+    // cratères (Stickney sur Phobos) et régolithe
+    float cr = 0.0;
+    float2 sc = de - float2(-0.35, 0.18);
+    cr += exp(-sq((length(sc) - 0.30) / 0.06)) * 0.6 - exp(-sq(length(sc) / 0.24)) * 0.35;
+    float bump = fbm((de + seed) * 4.0);
+    n = normalize(n + float3(bump - 0.5, cr * 0.8, 0.0) * 0.5);
+    float diff = max(dot(n, L), 0.0);
+    float3 col = tint * (0.55 + 0.45 * bump) * (0.03 + 1.05 * diff);
+    col *= 1.0 - 0.35 * max(0.0, -cr);
+    return float4(col, smoothstep(1.0, 0.92, rr));
+}
+
+float3 scene(float2 px, out float dir) {
+    dir = -10.0;
+    float t = mod(uStory, STORY);
+    float2 p = (px - uCenter) / uR;
+    p.y = -p.y;
+    float3 L = normalize(float3(-0.70, 0.38, 0.62));
+    float meteorEv = smoothstep(13.0, 13.6, t) * (1.0 - smoothstep(18.5, 19.5, t));
+    float wrath = smoothstep(24.0, 25.0, t) * (1.0 - smoothstep(28.5, 30.0, t));
+    float3 rust = mix(float3(0.72, 0.32, 0.15), uAcc, 0.30);
+    float3 rustD = mix(float3(0.26, 0.10, 0.05), uDeep, 0.50);
+
+    // ---- ciel : voie lactée, étoiles au grain des cellules ----
+    float3 col = float3(0.0);
+    float2 sp = p * 0.6 + float2(uSpin.x * 0.02, 0.0);
+    float band = exp(-sq((sp.y - 0.55 * sp.x - 1.2) / 0.45));
+    float neb = fbm5(sp * 2.2 + uSeed) * band;
+    col += mix(uDeep, uAcc, 0.25) * neb * 0.10 + uMetal * 0.02 * band;
+    float2 cg = floor(px / uCell);
+    float2 lc = (fract(px / uCell) - 0.5) * float2(1.0, 1.75);
+    float hs = hash21(cg + 17.0);
+    float star = step(0.975, hs) * smoothstep(0.42, 0.0, length(lc - (hash22(cg) - 0.5) * 0.4));
+    star *= 0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * (1.0 + hs * 3.0) + hs * 40.0));
+    col += mix(uInk, uHot, hash21(cg + 3.0)) * star * (0.4 + 0.8 * band) * (0.6 + 0.4 * hash21(cg + 9.0));
+
+    // ---- la constellation d'Arès (guerrier tracé en étoiles, au-dessus de la planète) ----
+    // (boîte englobante : le rig n'est évalué que là où la figure peut être)
+    // portrait : au-dessus de la planète ; paysage (PC) : à gauche
+    bool land = uRes.x > uRes.y;
+    float2 cA = land ? float2(-2.15, -0.80) : float2(-0.12, 1.42);
+    float FS = land ? 1.40 : 1.30;
+    if (p.y > cA.y - 0.12 && p.y < cA.y + FS * 1.4 && abs(p.x - cA.x) < FS) {
+        float4 A; float4 B; float4 C;
+        poseGuard(A, B, C);
+        A.x += 0.04 * sin(uTime * 0.3);
+        float2 fq = (p - cA) / FS;
+        float spd; float shd; float inc;
+        float d = warrior(fq, 1.0, 0.0, A, B, C, spd, shd, inc) * FS;
+        float2 sc = floor(p / 0.045);
+        float2 spt = (sc + 0.5 + (hash22(sc + 5.0) - 0.5) * 0.6) * 0.045;
+        float ds = warrior((spt - cA) / FS, 1.0, 0.0, A, B, C, spd, shd, inc) * FS;
+        float onEdge = step(abs(ds), 0.012) * step(0.35, hash21(sc + 2.0));
+        float tw = 0.6 + 0.4 * sin(uTime * 2.0 + hash21(sc) * 30.0);
+        float sdot = onEdge * smoothstep(0.010, 0.0, length(p - spt) - 0.004) * tw;
+        float lvl = 0.25 + 0.75 * wrath;
+        col += mix(uInk, uHot, 0.5) * sdot * (0.5 + 0.9 * wrath);
+        col += uAcc * exp(-abs(d) * 160.0) * 0.10 * lvl;          // tracé des lignes de la constellation
+        col += uAcc * smoothstep(0.0, -0.05, d) * 0.035 * wrath;  // le corps du dieu s'emplit de rouge
+        if (sdot > 0.3) dir = -10.0;
+    }
+
+    // ---- orbites gravées (astrolabe) ----
+    float3 eP = float3(1.13, 0.30, 0.02);   // Phobos
+    float3 eD = float3(1.10, 0.62, -0.06);  // Deimos (plus incliné)
+    float orbP = abs(length((p - float2(0.0, eP.z)) / eP.xy) - 1.0) * eP.y;
+    float orbD = abs(length((p - float2(0.0, eD.z)) / eD.xy) - 1.0) * eD.y;
+    float ticksP = step(0.6, fract(atan((p.y - eP.z) / eP.y, p.x / eP.x) * 36.0 / TAU));
+    float orbit = exp(-orbP * 600.0) * (0.45 + 0.55 * ticksP) + exp(-orbD * 600.0) * 0.7;
+    float behind = length(p) < 1.0 ? 0.0 : 1.0;
+    col += mix(uMetal, uAcc, 0.25) * orbit * 0.40 * behind;
+
+    // ---- lunes : position (Phobos 3 tours / récit, Deimos 1) ----
+    float aP = PI * 0.5 + TAU * 3.0 * (t - 6.5) / STORY;
+    float aD = PI * 0.5 + TAU * (t - 21.0) / STORY;
+    float3 mP = moonPos(aP, eP);
+    float3 mD = moonPos(aD, eD);
+    float rP = 0.100 * (1.0 + 0.15 * mP.z);
+    float rD = 0.066 * (1.0 + 0.15 * mD.z);
+    float3 Lm = normalize(float3(L.x, L.y, L.z));
+    float4 cP = moon(p, mP.xy, rP, 1.3, Lm, mix(float3(0.42, 0.36, 0.32), uMetal, 0.4));
+    float4 cD = moon(p, mD.xy, rD, 4.1, Lm, mix(float3(0.50, 0.44, 0.38), uMetal, 0.4));
+    // lunes derrière la planète : dessinées avant elle
+    if (mP.z < 0.0) col = mix(col, cP.rgb, cP.a);
+    if (mD.z < 0.0) col = mix(col, cD.rgb, cD.a);
+
+    // ---- Mars ----
+    float rr = length(p);
+    float tilt = clamp(uSpin.y, -0.6, 0.6) + 0.22;
+    float spin = uSpin.x + uTime * 0.04;
+    if (rr < 1.0) {
+        float z = sqrt(1.0 - rr * rr);
+        float3 n = float3(p, z);
+        float3 q = rotY(rotX(n, tilt), spin);
+        float lon = atan(q.x, q.z);
+        float lat = asin(clamp(q.y, -1.0, 1.0));
+        // albédo : plaines rouilles, terres sombres, poussière claire
+        float n1 = sphNoise(q, 1.6);
+        float n2 = sphNoise(q * 2.7 + 3.0, 1.0);
+        float3 alb = mix(rust, rust * 1.25 + uHot * 0.06, smoothstep(0.75, 1.05, n2));
+        alb = mix(alb, rustD, smoothstep(0.80, 1.05, n1) * 0.85);
+        // Valles Marineris : grand canyon équatorial
+        float vm = abs(lat + 0.13 + 0.012 * sin(lon * 5.0) + 0.006 * sin(lon * 17.0 + 1.0));
+        float vmOn = smoothstep(0.25, 0.50, lon) * (1.0 - smoothstep(1.35, 1.75, lon));
+        float vw = 0.030 * (0.6 + 0.4 * sin((lon - 0.25) * 2.4)) + 0.010 * fbm(float2(lon * 30.0, lat * 30.0));
+        float cany = smoothstep(vw, vw * 0.35, vm) * vmOn;
+        float canyRim = exp(-sq((vm - vw) / 0.008)) * vmOn;
+        alb = mix(alb, rustD * 0.70, cany * 0.85);
+        // volcans de Tharsis / Olympus Mons
+        float3 om = normalize(float3(sin(-0.95) * cos(0.32), sin(0.32), cos(-0.95) * cos(0.32)));
+        float dom = acos(clamp(dot(q, om), -1.0, 1.0));
+        float caldera = exp(-sq(dom / 0.025));
+        float shield = exp(-sq(dom / 0.13));
+        alb = mix(alb, rust * 1.15, shield * 0.6);
+        alb *= 1.0 - 0.5 * caldera;
+        // calottes polaires
+        float capN = smoothstep(0.86, 0.90, q.y + 0.03 * (n2 - 0.9));
+        float capS = smoothstep(0.92, 0.95, -q.y + 0.03 * (n1 - 0.9));
+        alb = mix(alb, uInk * 0.92, max(capN, capS));
+        // relief : normale perturbée (canyon, bouclier volcanique, rugosité)
+        float3 nn = n + (float3(sphNoise(q * 6.0, 1.0), sphNoise(q * 6.0 + 11.0, 1.0), 0.0) - 0.9) * 0.10;
+        // relief en repère écran : le gradient (repère planète) est ramené par les rotations inverses
+        float3 cgq = craterGrad(q) + float3(0.0, 0.6, 0.0) * canyRim * sign(lat + 0.13);
+        nn -= rotX(rotY(cgq, -spin), -tilt);
+        nn = normalize(nn);
+        float diff = max(dot(nn, L), 0.0);
+        float wrap = smoothstep(-0.12, 0.25, dot(n, L));             // terminateur doux (atmosphère)
+        float3 c = alb * (0.015 + 1.10 * diff * wrap);
+        // tempête de poussière légère qui dérive
+        float dust = smoothstep(0.95, 1.25, sphNoise(rotY(q, uTime * 0.02) * 1.3 + 7.0, 1.0));
+        c = mix(c, (rust * 1.2 + uHot * 0.1) * (0.05 + diff), dust * 0.35);
+        // ombres des lunes en transit (projetées le long de la lumière)
+        if (mP.z > 0.0) {
+            float2 sP = mP.xy - L.xy * 0.18;
+            c *= 1.0 - 0.85 * smoothstep(rP * 1.25, rP * 0.55, length(p - sP));
+        }
+        if (mD.z > 0.0) {
+            float2 sD = mD.xy - L.xy * 0.22;
+            c *= 1.0 - 0.80 * smoothstep(rD * 1.30, rD * 0.55, length(p - sD));
+        }
+        // face nocturne : impacts de météores
+        if (meteorEv > 0.0) {
+            float2 ic = floor(float2(lon, lat) * float2(6.0, 6.0));
+            float hi = hash21(ic + floor(t * 3.0));
+            float2 ip = (ic + 0.5 + (hash22(ic + floor(t * 3.0)) - 0.5) * 0.7) / 6.0;
+            float di = length(float2(lon, lat) - ip);
+            float fl = step(0.80, hi) * exp(-di * 180.0) * meteorEv * (1.0 - wrap * 0.8);
+            c += mix(uAcc, uHot, 0.6) * fl * 2.0;
+        }
+        // colère : veines de lave qui s'allument dans les canyons, la planète rougeoie
+        c += uAcc * (cany * 0.9 + caldera * 1.5) * wrath * (0.6 + 0.4 * sin(uTime * 6.0));
+        c += uDeep * wrath * 0.25 * (1.0 - wrap);
+        c += uHot * uHeart * 0.08;
+        // bord : assombrissement
+        c *= 0.55 + 0.45 * smoothstep(0.0, 0.35, z);
+        col = c;
+        if (z < 0.12) dir = atan(-p.x, p.y);
+    }
+    // ---- atmosphère : liseré diffusant côté jour, halo de colère ----
+    float at = rr - 1.0;
+    float dayRim = max(0.0, dot(normalize(float3(p, 0.15)), L));
+    float halo = exp(-max(at, 0.0) * 28.0) * smoothstep(-0.05, 0.0, at);
+    col += mix(uAcc, uHot, 0.45) * halo * (0.10 + 0.55 * dayRim) * (1.0 + 2.0 * wrath);
+    col += uAcc * exp(-max(at, 0.0) * 5.0) * 0.12 * wrath * step(0.0, at);
+    // onde de colère partant du disque
+    float wt = fract((t - 24.0) / 2.2);
+    float wave = wrath * exp(-sq((at - wt * 1.4) / 0.03)) * (1.0 - wt) * step(0.0, at);
+    col += uAcc * wave * 0.8;
+
+    // orbites devant la planète
+    col += mix(uMetal, uAcc, 0.25) * orbit * 0.22 * (1.0 - behind);
+    // lunes devant
+    if (mP.z >= 0.0) col = mix(col, cP.rgb, cP.a);
+    if (mD.z >= 0.0) col = mix(col, cD.rgb, cD.a);
+    // halo de lune : la Peur et la Terreur luisent faiblement de rouge pendant la colère
+    col += uAcc * (exp(-max(length(p - mP.xy) - rP, 0.0) * 40.0) + exp(-max(length(p - mD.xy) - rD, 0.0) * 50.0)) * 0.25 * wrath;
+
+    // ---- pluie de météores (et au toucher via l'énergie) ----
+    float mAmt = max(meteorEv, uEnergy * 0.6);
+    if (mAmt > 0.01) {
+        float2 md = normalize(float2(-0.55, -0.83));         // direction de chute
+        float2 mn = float2(-md.y, md.x);
+        float lane = dot(p, mn) / 0.11;
+        float li = floor(lane);
+        float hl = hash21(float2(li, 31.0));
+        float sp2 = 1.2 + 1.6 * hl;
+        float along = dot(p, md);
+        float head = fract(hl * 7.0 + uTime * sp2 * 0.25) * 4.4 - 2.6;
+        float tail = along - head;
+        float onL = step(1.0 - 0.55 * mAmt, hash21(float2(li, floor(hl * 9.0 + uTime * sp2 * 0.25))));
+        float w = abs(fract(lane) - 0.5) * 0.11;
+        float s = onL * exp(-w * 450.0) * smoothstep(-0.45, 0.0, -tail) * step(tail, 0.0) * exp(tail * 6.0);
+        // les météores brûlent en entrant dans l'atmosphère, disparaissent sur le disque
+        float burn = 1.0 + 3.0 * exp(-sq((rr - 1.05) / 0.05));
+        s *= burn * step(1.0, rr) * mAmt;
+        col += mix(uHot, uInk, 0.3) * s * 1.6;
+        if (s > 0.25) dir = atan(md.y, md.x);
+    }
+    return col;
+}

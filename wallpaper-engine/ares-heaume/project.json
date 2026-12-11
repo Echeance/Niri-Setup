@@ -1,0 +1,71 @@
+{
+  "contentrating": "Everyone",
+  "description": "Arès s'éveille sous son casque corinthien, crête de feu, regard de braise. Maintenez le clic : il entre en colère.\n\nThe Helm — Ares awakens beneath his Corinthian helm, crest of fire, ember eyes. Hold the click: he flies into a rage.\n\nROM Ares (RedMagic 10 Air) — même shader que le fond d'écran du téléphone.",
+  "file": "index.html",
+  "general": {
+    "properties": {
+      "schemecolor": {
+        "order": 0,
+        "text": "ui_browse_properties_scheme_color",
+        "type": "color",
+        "value": "1 0.267 0.220"
+      },
+      "ascii": {
+        "order": 2,
+        "text": "ASCII",
+        "type": "bool",
+        "value": false
+      },
+      "fps": {
+        "order": 3,
+        "text": "Images/s max",
+        "type": "slider",
+        "min": 10,
+        "max": 144,
+        "step": 1,
+        "fraction": false,
+        "value": 60
+      },
+      "palette": {
+        "order": 1,
+        "text": "Palette",
+        "type": "combo",
+        "value": "sang",
+        "options": [
+          {
+            "label": "Sang & Fer",
+            "value": "sang"
+          },
+          {
+            "label": "Airain",
+            "value": "airain"
+          },
+          {
+            "label": "Torche",
+            "value": "torche"
+          },
+          {
+            "label": "Thrace",
+            "value": "thrace"
+          },
+          {
+            "label": "Pourpre",
+            "value": "pourpre"
+          },
+          {
+            "label": "Phobos",
+            "value": "phobos"
+          }
+        ]
+      }
+    }
+  },
+  "preview": "preview.jpg",
+  "tags": [
+    "Fantasy",
+    "Abstract"
+  ],
+  "title": "ARES — Le Heaume",
+  "type": "web",
+  "visibility": "private"
+}

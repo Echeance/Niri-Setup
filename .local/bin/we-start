@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Relance au démarrage de niri le fond choisi via we-select (Mod+B) : Nocta Œil (par défaut)
-# ou un fond Wallpaper Engine.
+# Relance au démarrage de niri le fond choisi via we-select (Mod+B) : un thème ARES (ares:<scène>:<mode>,
+# L'Œil d'Arès ASCII par défaut ; « nocta-eye » = ancien nom du même) ou un fond Wallpaper Engine.
 
 set -euo pipefail
 
@@ -12,8 +12,8 @@ export PULSE_PROP='node.passive=true'
 
 CONFIG_FILE="$HOME/.config/wallpaperengine/current"
 
-# Sans choix enregistré : Nocta Œil
-id="nocta-eye"
+# Sans choix enregistré : L'Œil d'Arès (ASCII)
+id="ares:eye:ascii"
 if [ -f "$CONFIG_FILE" ]; then
     id="$(cat "$CONFIG_FILE")"
 fi
@@ -30,12 +30,16 @@ fi
 
 # Détecte la sortie physique actuelle (le port DP peut changer).
 root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"
-if [ "$id" = "nocta-eye" ]; then
-    if [ -n "$root" ]; then
-        exec "$HOME/.local/bin/nocta-eye" --output "$root"
-    fi
-    exec "$HOME/.local/bin/nocta-eye"
-fi
+[ "$id" = "nocta-eye" ] && id="ares:eye:ascii"
+case "$id" in
+    ares:*)
+        IFS=: read -r _ scene mode <<< "$id"
+        args=(--scene "$scene")
+        [ "$mode" = "ascii" ] && args+=(--ascii)
+        [ -n "$root" ] && args+=(--output "$root")
+        exec "$HOME/.local/bin/ares-wallpaper" "${args[@]}"
+        ;;
+esac
 if [ -n "$root" ]; then
     exec linux-wallpaperengine --silent --screen-root "$root" --bg "$id"
 else

@@ -1,0 +1,275 @@
+// ARES — scène « La Lune de sang » (palette FIXE noir et rouge, demande utilisateur).
+// Iliade, chant V : sur une crête jonchée de lances, Arès affronte Diomède devant une lune de sang. Échanges de coups,
+// puis Athéna surgit en spectre derrière Diomède et pousse sa lance : Arès est blessé et hurle « comme dix mille
+// guerriers » (onde de choc, la lune s'embrase, éclair rouge, les vautours s'égaillent). Puis tout recommence.
+// Récit sur uStory (période STORY) ; un tap saute à l'assaut suivant (AresBrain.storyMarks). Le doigt = vent (uLook).
+
+uniform float2 uCenter;    // milieu de la crête (px)
+uniform float uR;          // unité de la scène (px) : largeur d'écran sur le téléphone
+
+const float STORY = 16.0;
+const float3 MOON_A = float3(1.00, 0.30, 0.16);
+const float3 MOON_B = float3(0.55, 0.06, 0.03);
+const float3 BLOOD = float3(1.00, 0.27, 0.22);
+const float3 EMBER = float3(1.00, 0.62, 0.35);
+
+// posture d'un combattant à l'instant t (0..STORY) ; who = 0 Arès, 1 Diomède
+void duelPose(float t, float who, out float4 A, out float4 B, out float4 C) {
+    float4 gA; float4 gB; float4 gC;
+    float4 lA; float4 lB; float4 lC;
+    float4 bA; float4 bB; float4 bC;
+    float4 hA; float4 hB; float4 hC;
+    float4 oA; float4 oB; float4 oC;
+    poseGuard(gA, gB, gC);
+    poseLunge(lA, lB, lC);
+    poseBlock(bA, bB, bC);
+    poseHit(hA, hB, hC);
+    poseOverhead(oA, oB, oC);
+    A = gA; B = gB; C = gC;
+    // respiration / piétinement en garde
+    float breath = sin(t * 2.2 + who * 1.7);
+    A.x += 0.03 * breath;
+    C.w += 0.015 * (0.5 + 0.5 * breath);
+    // événements (début, attaquant) : 2 Arès fend, 4 Diomède fend, 6 Arès frappe d'en haut, 9 Diomède + Athéna
+    float e;
+    // 1. Arès fend, Diomède pare
+    e = smoothstep(2.0, 2.35, t) * (1.0 - smoothstep(2.75, 3.3, t));
+    if (who < 0.5) poseMix(A, B, C, lA, lB, lC, e, A, B, C); else poseMix(A, B, C, bA, bB, bC, e, A, B, C);
+    // 2. Diomède fend, Arès pare
+    e = smoothstep(4.0, 4.35, t) * (1.0 - smoothstep(4.75, 5.3, t));
+    if (who < 0.5) poseMix(A, B, C, bA, bB, bC, e, A, B, C); else poseMix(A, B, C, lA, lB, lC, e, A, B, C);
+    // 3. Arès frappe d'en haut, Diomède pare
+    e = smoothstep(6.0, 6.45, t) * (1.0 - smoothstep(6.9, 7.5, t));
+    if (who < 0.5) poseMix(A, B, C, oA, oB, oC, e, A, B, C); else poseMix(A, B, C, bA, bB, bC, e, A, B, C);
+    // 4. Athéna guide la lance de Diomède : Arès touché, recule et hurle
+    e = smoothstep(9.0, 9.3, t) * (1.0 - smoothstep(9.9, 10.6, t));
+    if (who > 0.5) poseMix(A, B, C, lA, lB, lC, e, A, B, C);
+    float hit = smoothstep(9.25, 9.45, t) * (1.0 - smoothstep(11.5, 13.0, t));
+    if (who < 0.5) poseMix(A, B, C, hA, hB, hC, hit, A, B, C);
+}
+
+// distance au vautour (ailes en M qui battent), p relatif au centre, s = taille
+float vulture(float2 p, float s, float flap) {
+    p /= s;
+    float2 q = float2(abs(p.x), p.y);
+    float wing = sdCapsuleT(q, float2(0.0, 0.0), float2(0.55, 0.18 + 0.30 * flap), 0.09, 0.03);
+    wing = min(wing, sdCapsuleT(q, float2(0.55, 0.18 + 0.30 * flap), float2(1.0, -0.05 + 0.40 * flap), 0.03, 0.012));
+    float body = sdEllipse(p - float2(0.0, -0.02), float2(0.10, 0.20));
+    return min(wing, body) * s;
+}
+
+float3 scene(float2 px, out float dir) {
+    dir = -10.0;
+    float U = uR;                                        // unité : largeur d'écran (téléphone) ; PC : hauteur × k
+    float2 p = float2(px.x - uCenter.x, uCenter.y - px.y) / U;   // origine : milieu de la crête, y vers le haut
+    float t = mod(uStory, STORY);
+    float tg = uTime;
+    float3 col = float3(0.0);
+
+    // ---- événements globaux ----
+    float roar = smoothstep(9.3, 9.6, t) * (1.0 - smoothstep(10.2, 12.5, t));        // hurlement d'Arès
+    float athena = smoothstep(8.2, 9.0, t) * (1.0 - smoothstep(10.4, 11.6, t));      // apparition d'Athéna
+    float clash = 0.0;                                                                // étincelles d'impact
+    clash = max(clash, exp(-sq((t - 2.45) / 0.10)));
+    clash = max(clash, exp(-sq((t - 4.45) / 0.10)));
+    clash = max(clash, exp(-sq((t - 6.55) / 0.10)));
+    float wound = exp(-sq((t - 9.35) / 0.12));
+
+    // ---- ciel : étoiles + brume rouge ----
+    float2 sc = floor(px / (uCell * 1.0));
+    float star = step(0.9965, hash21(sc + 3.1)) * (0.5 + 0.5 * sin(tg * (1.0 + hash21(sc) * 3.0) + hash21(sc) * 9.0));
+    col += float3(0.85, 0.75, 0.70) * star * 0.35 * step(0.02, p.y);
+    float2 mc = float2(0.0, 0.30);                       // centre de la lune
+    float mr = 0.46;
+    float dm = length(p - mc);
+    float haze = exp(-max(dm - mr, 0.0) * (3.4 - 1.2 * roar)) * (0.30 + 0.35 * roar);
+    col += MOON_B * haze * smoothstep(-0.05, 0.10, p.y);
+
+    // ---- lune de sang ----
+    if (dm < mr) {
+        float2 mq = (p - mc) / mr;
+        float z = sqrt(max(0.0, 1.0 - dot(mq, mq)));
+        float3 n = float3(mq, z);
+        float2 tex = mq / (0.6 + 0.4 * z);              // courbure
+        float maria = fbm(tex * 2.2 + 11.0);
+        float mar = smoothstep(0.42, 0.62, maria);
+        float crat = 0.0;
+        for (int i = 0; i < 2; i++) {
+            float2 g = tex * (5.0 + float(i) * 6.0);
+            float2 gi = floor(g);
+            float2 o = hash22(gi + float(i) * 7.0) - 0.5;
+            float cd = length(fract(g) - 0.5 - o * 0.5);
+            crat += (smoothstep(0.30, 0.22, cd) * 0.35 - smoothstep(0.22, 0.10, cd) * 0.55) * step(0.6, hash21(gi + 3.0));
+        }
+        float limb = pow(z, 0.45);
+        float lv = (0.62 - 0.30 * mar + 0.10 * crat) * limb;
+        lv *= 1.0 + 0.55 * roar;
+        float3 mcol = mix(MOON_B, MOON_A, lv) * (0.35 + 0.95 * lv);
+        mcol += EMBER * 0.25 * roar * limb;
+        // nuages sombres qui passent devant (vent)
+        float cl = fbm(float2(p.x * 3.0 - tg * (0.02 + 0.04 * uLook.x), p.y * 9.0) + 2.0);
+        float cloud = smoothstep(0.52, 0.70, cl) * 0.8;
+        mcol *= 1.0 - cloud;
+        col = mcol;
+        if (cloud > 0.4) dir = 0.0;                      // stries horizontales
+    }
+
+    // ---- éclair rouge au moment du hurlement ----
+    if (roar > 0.01) {
+        float bx = 0.30 + 0.06 * sin(floor(tg * 8.0));
+        float yv = p.y;
+        float jag = (vnoise(float2(yv * 14.0, floor(tg * 12.0))) - 0.5) * 0.10 + (vnoise(float2(yv * 40.0, 3.0)) - 0.5) * 0.03;
+        float bolt = abs(p.x - bx - jag - (yv - 0.1) * 0.15);
+        float fl = step(0.5, hash21(float2(floor(tg * 14.0), 1.0)));
+        float b = exp(-bolt * 260.0) * fl * roar * step(0.10, yv);
+        col = max(col, mix(BLOOD, float3(1.0, 0.9, 0.85), b) * b * 1.4);
+        if (b > 0.3) dir = PI * 0.5;
+    }
+
+    // ---- vautours (planent ; s'égaillent au hurlement) ----
+    for (int i = 0; i < 5; i++) {
+        float fi = float(i);
+        float ph = tg * (0.10 + 0.03 * fi) + fi * 1.7;
+        float rad = 0.20 + 0.06 * fi + roar * 0.35;
+        float2 vc = float2(cos(ph) * rad * 1.3, 0.62 + 0.05 * fi + sin(ph) * rad * 0.25 + roar * 0.15);
+        float flap = 0.5 + 0.5 * sin(tg * (2.5 + roar * 9.0) + fi * 2.0);
+        float vd = vulture(rot2(p - vc, sin(ph) * 0.3), 0.035 - 0.004 * fi, flap);
+        if (vd < 0.0) {
+            col = float3(0.0);
+            dir = -10.0;
+        }
+    }
+
+    // ---- crête du champ de bataille : relief, lances plantées, boucliers brisés ----
+    float ridge = 0.010 * sin(p.x * 7.0) + 0.025 * (fbm(float2(p.x * 3.0, 1.0)) - 0.5) - 0.06 * sq(p.x * 1.6);
+    float ground = p.y - ridge;
+    if (ground < 0.0) {
+        col = float3(0.0);
+        // liseré de lune sur l'arête
+        col += MOON_A * 0.55 * exp(ground * 160.0) * smoothstep(0.6, 0.0, abs(p.x)) * (1.0 + roar);
+        if (ground > -0.006) dir = 0.0;
+    }
+    // lances plantées (de travers) le long de la crête
+    float cellX = floor(p.x / 0.045);
+    float hx = hash21(float2(cellX, 5.0));
+    if (hx > 0.45 && abs(p.x) > 0.20) {
+        float x0 = (cellX + 0.5) * 0.045 + (hx - 0.5) * 0.02;
+        float base = 0.010 * sin(x0 * 7.0) + 0.025 * (fbm(float2(x0 * 3.0, 1.0)) - 0.5) - 0.06 * sq(x0 * 1.6);
+        float ang = (hash21(float2(cellX, 9.0)) - 0.5) * 0.7;
+        float len = 0.10 + 0.12 * hash21(float2(cellX, 2.0));
+        float2 a = float2(x0, base - 0.02);
+        float2 b = a + float2(sin(ang), cos(ang)) * len;
+        float sd = sdSegment(p, a, b) - 0.0028;
+        float2 tq = p - b;
+        float2 sdir = normalize(b - a);
+        float along = dot(tq, sdir);
+        float k = clamp(along / 0.03, 0.0, 1.0);
+        float tip = max(abs(dot(tq, float2(-sdir.y, sdir.x))) - 0.008 * sin(k * PI) , max(-along, along - 0.03));
+        float dd = min(sd, tip);
+        if (hash21(float2(cellX, 4.0)) > 0.75) {
+            dd = min(dd, max(length(p - (a + float2(0.0, 0.025))) - 0.032, -(p.y - base + 0.005)));   // bouclier tombé
+        }
+        if (dd < 0.0) {
+            col = float3(0.0);
+            dir = -10.0;
+        }
+    }
+
+    // ---- les combattants ----
+    float FS = 0.40;                                       // hauteur d'une figure (unités écran)
+    // Arès à gauche, face à droite ; Diomède à droite, face à gauche ; ils avancent/reculent avec l'action
+    float4 A0; float4 B0; float4 C0;
+    float4 A1; float4 B1; float4 C1;
+    duelPose(t, 0.0, A0, B0, C0);
+    duelPose(t, 1.0, A1, B1, C1);
+    float step0 = 0.02 * sin(t * 0.8) + 0.05 * smoothstep(2.0, 2.35, t) * (1.0 - smoothstep(2.75, 3.3, t))
+                  + 0.05 * smoothstep(6.0, 6.4, t) * (1.0 - smoothstep(6.9, 7.5, t))
+                  - 0.07 * smoothstep(9.3, 9.6, t) * (1.0 - smoothstep(11.5, 13.0, t));
+    float step1 = 0.02 * sin(t * 0.8 + 1.0) + 0.05 * smoothstep(4.0, 4.35, t) * (1.0 - smoothstep(4.75, 5.3, t))
+                  + 0.06 * smoothstep(9.0, 9.3, t) * (1.0 - smoothstep(9.9, 10.6, t));
+    float2 f0 = float2(-0.25 + step0, 0.004);
+    float2 f1 = float2(0.25 - step1, 0.002);
+    float sp; float sh; float inc;
+    float d0 = warrior((p - f0) / FS, 1.0, 0.0, A0, B0, C0, sp, sh, inc) * FS;
+    float inc0 = inc * FS;
+    float d1 = warrior((p - f1) / FS, -1.0, 0.0, A1, B1, C1, sp, sh, inc) * FS;
+    float inc1 = inc * FS;
+    // Athéna : spectre plus grand derrière Diomède, contour de braise, elle pousse la lance
+    if (athena > 0.01) {
+        float4 aA; float4 aB; float4 aC;
+        poseLunge(aA, aB, aC);
+        float FA = FS * 1.35;
+        float2 fa = float2(0.44 - 0.05 * athena - step1 * 0.5, 0.0);
+        float da = warrior((p - fa) / FA, -1.0, 1.0, aA, aB, aC, sp, sh, inc) * FA;
+        float glow = exp(-abs(da) * 220.0) * athena;
+        float body = smoothstep(0.002, -0.002, da) * athena;
+        float shimmer = 0.55 + 0.45 * vnoise(float2(p.y * 40.0 - tg * 3.0, p.x * 10.0));
+        col = mix(col, col * 0.25 + MOON_B * 0.35 * shimmer, body * 0.85);
+        col += EMBER * glow * 0.9 * shimmer;
+        if (glow > 0.3) dir = -10.0;
+    }
+    float dfig = min(d0, d1);
+    if (dfig < 0.0) {
+        col = float3(0.0);
+        // incisions rouges (figures noires) et liseré de lune sur le bord des silhouettes
+        float incd = d0 < d1 ? inc0 : inc1;
+        if (incd < 0.0) col = MOON_B * 0.9;
+        float rim = exp(dfig * 900.0);
+        col += MOON_A * rim * 0.6;
+        dir = -10.0;
+    } else {
+        col += MOON_A * exp(-dfig * 700.0) * 0.18 * step(0.0, dm - 0.0) ;
+    }
+
+    // ---- étincelles d'impact entre les lances, blessure ----
+    float2 ip = float2((f0.x + f1.x) * 0.5, 0.27);
+    float imp = clash + wound * 1.4;
+    if (imp > 0.01) {
+        float2 dv = p - ip;
+        float r = length(dv);
+        float ang = atan(dv.y, dv.x);
+        float rays = pow(max(0.0, sin(ang * 7.0 + floor(t * 3.0) * 1.3)), 8.0);
+        float s = exp(-r * 40.0) * (0.6 + 1.6 * rays) * imp;
+        col += mix(BLOOD, float3(1.0, 0.95, 0.85), clamp(s, 0.0, 1.0)) * s;
+        if (s > 0.3) dir = ang;
+    }
+
+    // ---- premier plan : grandes lances plantées en bas de l'écran, liseré de lune ----
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float x0 = (fi - 1.5) * 0.30 + 0.07 * sin(fi * 3.7);
+        float ang = 0.18 * sin(fi * 2.3 + 0.5) ;
+        float2 a = float2(x0, -1.30);
+        float2 b = a + float2(sin(ang), cos(ang)) * (0.55 + 0.15 * hash21(float2(fi, 1.0)));
+        float2 sdv = normalize(b - a);
+        float sd = sdSegment(p, a, b) - 0.006;
+        float2 tq = p - b;
+        float along = dot(tq, sdv);
+        float k = clamp(along / 0.07, 0.0, 1.0);
+        float tip = max(abs(dot(tq, float2(-sdv.y, sdv.x))) - 0.020 * sin(k * PI) * (1.0 - 0.3 * k), max(-along, along - 0.07));
+        float dd = min(sd, tip);
+        if (dd < 0.0) {
+            col = float3(0.0);
+            float side = dot(p - a, float2(-sdv.y, sdv.x));
+            col += MOON_A * 0.35 * smoothstep(-0.004, 0.006, side * sign(-x0 + 0.001)) * exp(dd * 300.0) * (0.4 + 0.6 * smoothstep(-1.3, -0.7, p.y));
+            dir = atan(sdv.y, sdv.x);
+        }
+    }
+    // brume rouge au ras du sol
+    col += MOON_B * 0.10 * smoothstep(0.0, -0.05, ground) * smoothstep(-0.35, -0.05, p.y) * fbm(float2(p.x * 4.0 - tg * 0.05, p.y * 12.0));
+
+    // ---- cendres / braises poussées par le vent (doigt) ----
+    float2 cg = floor(px / uCell);
+    float hh = hash21(float2(cg.x, 11.0));
+    float spd = 0.05 + 0.12 * hh;
+    float ph2 = fract(hh * 7.3 + tg * spd);
+    float rows = uRes.y / uCell.y;
+    float ey = rows * (1.05 - ph2 * 1.1);
+    float ex = cg.x + uLook.x * ph2 * 10.0;
+    float near = 1.0 - smoothstep(0.0, 1.0, abs(cg.y - floor(ey)));
+    float on = step(0.86 - 0.3 * roar, hash21(float2(floor(ex), floor(hh * 30.0 + tg * spd))));
+    float2 lc = (fract(px / uCell) - 0.5) * float2(1.0, 1.75);
+    float em = near * on * (1.0 - ph2) * smoothstep(0.55, 0.05, length(lc));
+    if (em > 0.05) col = max(col, mix(BLOOD, EMBER, hh) * em * 0.7);
+    return col;
+}
