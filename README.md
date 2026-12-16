@@ -48,40 +48,26 @@ The script:
 - **Steam**: the Wallpaper Engine Workshop folder is found in a native, `~/.steam` or Flatpak install, or in any
   other Steam library listed in `libraryfolders.vdf`.
 
-### ARES living paintings and animated themes (default wallpaper)
+### ARES animated theme (default wallpaper)
 
-<p align="center">
-  <img src="docs/ares_cimier.webp" width="32%" alt="Crest of Fire">
-  <img src="docs/ares_troie.webp" width="32%" alt="Before Troy">
-  <img src="docs/ares_char.webp" width="32%" alt="Chariot of Terror">
-</p>
+The live wallpaper of my Ares Android ROM (named after the Greek god of war), drawn on the GPU with the **same
+shaders as the phone** (AGSL translated to GLSL at launch) by `.local/bin/ares-wallpaper` (Python + GTK4 +
+gtk4-layer-shell).
 
-The live wallpapers of my Ares Android ROM (named after the Greek god of war), drawn on the GPU with the **same
-shaders as the phone** (AGSL translated to GLSL at launch), Python + GTK4 + gtk4-layer-shell.
+**Eye of Ares** (normal and ASCII): the god's eye behind his helmet blinks, gets bored, falls asleep and rages when
+provoked; it follows the pointer (click the iris, rub it, circle it, stroke above it).
 
-**Living paintings** (`.local/bin/ares-painting`, paintings in `.local/share/ares/paintings`): mythological oil
-paintings that move. Each canvas comes with a depth map, the direction of every brush stroke and a "living matter"
-mask; the shader makes the paint flow along its own brush strokes, adds embers, flickering firelight and depth
-parallax.
-
-| Painting | What moves | Pointer |
-|---|---|---|
-| Crest of Fire (`cimier`) | Ares leaps into battle, the fire of his crest pours across the canvas | warm torchlight + parallax · click: the canvas flares up |
-| Before Troy (`troie`) | *Iliad* V: Ares charges through burning Troy, Athena's owl rises from the smoke | click: a blast wave |
-| Chariot of Terror (`char`) | Ares drives his golden chariot through the storm | click: lightning strikes behind the god |
-
-**Eye of Ares** (`.local/bin/ares-wallpaper`, normal and ASCII): the god's eye behind his helmet blinks, gets
-bored, falls asleep and rages when provoked; it follows the pointer (click the iris, rub it, circle it, stroke above it).
-
-- **Mod+B** (`we-select`) lists the ARES paintings and themes with previews, then the Wallpaper Engine wallpapers.
+- **Mod+B** (`we-select`) lists the ARES themes with previews, then the Wallpaper Engine wallpapers.
   `install.sh` makes the ASCII Eye of Ares the default (the old `nocta-eye` name still works; a theme that no longer
   exists falls back to the eye).
 - **Mod+Shift+B** (`ares-theme menu`, or `ares-theme <palette>`): Ares palettes (`sang`, `airain`, `torche`,
   `thrace`, `pourpre`, `phobos`) recolour the eye live and the desktop (kitty, Starship, fish, btop, eww, niri
   focus ring). `ares-theme braise` restores the Braise colours exactly.
-- Power: full speed only while something moves, 30 fps at rest (8 fps for the sleeping eye).
-- `wallpaper-engine/`: the paintings and the eye as Wallpaper Engine **web** projects (Windows: open the folder in
-  the Wallpaper Engine editor, or copy it into `myprojects`). Properties: max fps (+ palette and ASCII for the eye).
+- Power: full speed only while something moves, 30 fps at rest, 8 fps asleep.
+- `wallpaper-engine/`: the eye as Wallpaper Engine **web** projects (Windows: open the folder in the Wallpaper Engine
+  editor, or copy it into `myprojects`). Properties: palette, ASCII, max fps.
+- `ares-painting` plays extra painted themes from `~/.local/share/ares/paintings/<name>/` when present (none ship
+  with this repository).
 
 ### Wallpaper Engine
 
