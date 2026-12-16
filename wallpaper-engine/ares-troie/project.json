@@ -1,0 +1,32 @@
+{
+  "contentrating": "Everyone",
+  "description": "Iliade, chant V. Arès se dresse en contre-jour devant Troie en flammes ; Athéna, dans la fumée, guide la lance de Diomède.\n\nBefore Troy — Iliad, book V. Ares towers against burning Troy; Athena, in the smoke, guides Diomedes' spear.\n\nROM Ares (RedMagic 10 Air) — même shader que le téléphone. Pointeur = lumière et parallaxe, clic = événement.",
+  "file": "index.html",
+  "general": {
+    "properties": {
+      "schemecolor": {
+        "order": 0,
+        "text": "ui_browse_properties_scheme_color",
+        "type": "color",
+        "value": "1 0.267 0.220"
+      },
+      "fps": {
+        "order": 1,
+        "text": "Images/s max",
+        "type": "slider",
+        "min": 10,
+        "max": 144,
+        "step": 1,
+        "fraction": false,
+        "value": 60
+      }
+    }
+  },
+  "preview": "preview.jpg",
+  "tags": [
+    "Fantasy"
+  ],
+  "title": "ARES — Devant Troie",
+  "type": "web",
+  "visibility": "private"
+}

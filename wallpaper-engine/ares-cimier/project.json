@@ -1,0 +1,32 @@
+{
+  "contentrating": "Everyone",
+  "description": "Arès, de profil, la lance basse. Son cimier s'embrase et devient un torrent de flammes peintes qui envahit la toile.\n\nCrest of Fire — Ares in profile, spear lowered. His crest ignites into a torrent of painted flames that floods the canvas.\n\nROM Ares (RedMagic 10 Air) — même shader que le téléphone. Pointeur = lumière et parallaxe, clic = événement.",
+  "file": "index.html",
+  "general": {
+    "properties": {
+      "schemecolor": {
+        "order": 0,
+        "text": "ui_browse_properties_scheme_color",
+        "type": "color",
+        "value": "1 0.267 0.220"
+      },
+      "fps": {
+        "order": 1,
+        "text": "Images/s max",
+        "type": "slider",
+        "min": 10,
+        "max": 144,
+        "step": 1,
+        "fraction": false,
+        "value": 60
+      }
+    }
+  },
+  "preview": "preview.jpg",
+  "tags": [
+    "Fantasy"
+  ],
+  "title": "ARES — Le Cimier de feu",
+  "type": "web",
+  "visibility": "private"
+}

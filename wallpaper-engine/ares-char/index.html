@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ARES — Le Char de la Terreur</title>
+<!-- SPDX-FileCopyrightText: 2026 GHYS Nathan — SPDX-License-Identifier: Apache-2.0
+     Généré par scripts/da/paint/gen_we_paintings.py (ROM Ares) : ne pas éditer à la main. -->
+<style>html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<script>window.ARES_PAINTING = {"scene": 2, "shader": "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\nout vec4 fragOut;\n// SPDX-FileCopyrightText: 2026 GHYS Nathan\n// SPDX-License-Identifier: Apache-2.0\n//\n// ARES \u2014 \u00ab tableaux vivants \u00bb : un tableau pr\u00e9-peint (paint) + sa carte de donn\u00e9es (data : R profondeur,\n// GB direction des coups de pinceau en angle doubl\u00e9 ; live : mati\u00e8re vivante) anim\u00e9s en un seul passage.\n//  - la peinture COULE le long de ses propres coups de pinceau (flowmap \u00e0 deux phases, sans \u00e9tirement) ;\n//  - parallaxe par profondeur (gyroscope / doigt) ;\n//  - lumi\u00e8re : flamboiement du feu, lumi\u00e8re chaude sous le doigt (relief tir\u00e9 de la profondeur) ;\n//  - braises ; \u00e9v\u00e9nement au toucher propre \u00e0 la sc\u00e8ne (0 cimier : embrasement, 1 troie : d\u00e9flagration,\n//    2 char : \u00e9clair) ; grain de toile.\n// M\u00eame source pour Android (AGSL, RuntimeShader) et le PC (traduit en GLSL ES 3.00 par le lecteur).\n\nuniform sampler2D paint;\nuniform sampler2D data;     // RVB : profondeur, cos/sin de l'angle doubl\u00e9 du coup de pinceau\nuniform sampler2D live;     // gris : mati\u00e8re vivante (l\u00e0 o\u00f9 la peinture coule)\nuniform vec2 uRes;      // \u00e9cran (px)\nuniform vec2 uImg;      // tableau (px)\nvec4 texAt(sampler2D t, vec2 p){ return texture(t, p / vec2(textureSize(t, 0))); }\nuniform float uTime;      // s\nuniform float uScene;     // 0 cimier, 1 troie, 2 char\nuniform vec4 uTouch;    // x, y (px \u00e9cran), appui 0/1, intensit\u00e9 liss\u00e9e 0..1\nuniform vec2 uTilt;     // -1..1 (gyroscope ou doigt)\nuniform vec3 uEvent;    // x, y (px \u00e9cran), secondes depuis le tap (grand = aucun)\nuniform float uFade;      // 0..1 apparition\nuniform float uLive;      // 0..1 intensit\u00e9 globale de l'animation (\u00e9conomie d'\u00e9nergie / verrouill\u00e9)\n\nfloat sq(float x) { return x * x; }\nfloat hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }\nfloat vnoise(vec2 p) {\n    vec2 i = floor(p), f = fract(p);\n    vec2 u = f * f * (3.0 - 2.0 * f);\n    return mix(mix(hash21(i), hash21(i + vec2(1, 0)), u.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), u.x), u.y);\n}\nfloat fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }\n\n// \u00e9cran \u2192 tableau, \u00ab cover \u00bb avec une marge de 4 % pour la parallaxe\nvec2 toImg(vec2 px) {\n    float k = max(uRes.x / uImg.x, uRes.y / uImg.y) * 1.04;\n    return (px - uRes * 0.5) / k + uImg * 0.5;\n}\nfloat imgScale() { return max(uRes.x / uImg.x, uRes.y / uImg.y) * 1.04; }\n\nvec4 P(vec2 ip) { return texAt(paint, clamp(ip, vec2(0.5), uImg - 0.5)); }\nvec4 D(vec2 ip) {\n    vec2 c = clamp(ip, vec2(0.5), uImg - 0.5);\n    return vec4(texAt(data, c).rgb, texAt(live, c).r);\n}\n\n// sens d'\u00e9coulement par sc\u00e8ne : flammes vers le haut, nu\u00e9es et drap\u00e9s dans le vent\nvec2 flowSign(vec2 v) {\n    vec2 pref = uScene < 1.5 ? vec2(0.15, -1.0) : vec2(1.0, -0.15);\n    return dot(v, pref) < 0.0 ? -v : v;\n}\n\nvec3 scene_event(vec2 px, vec2 ip, vec4 d, inout vec3 col, inout float flowBoost) {\n    float t = uEvent.z;\n    if (t > 6.0) return col;\n    vec2 ep = uEvent.xy;\n    float r = length(px - ep);\n    if (uScene < 0.5) {                 // cimier : le feu s'embrase, onde de chaleur\n        float e = exp(-t * 1.2);\n        flowBoost += 2.5 * e;\n        float ring = exp(-sq((r - t * 900.0) / 70.0)) * exp(-t * 2.0);\n        col += vec3(1.0, 0.55, 0.2) * (0.35 * e * d.a + 0.25 * ring);\n    } else if (uScene < 1.5) {          // troie : d\u00e9flagration depuis le doigt\n        float e = exp(-t * 2.2);\n        float ring = exp(-sq((r - t * 1400.0) / 60.0)) * exp(-t * 1.5);\n        col += vec3(1.0, 0.6, 0.25) * (0.9 * e * (0.06 + d.a) + 0.5 * ring * (0.3 + d.a));\n        flowBoost += 3.0 * e;\n    } else {                            // char : \u00e9clair dans le ciel (zones lointaines)\n        float far = clamp((0.55 - d.r) * 2.5, 0.0, 1.0);\n        float fl = exp(-t * 7.0) + 0.6 * exp(-abs(t - 0.18) * 30.0);\n        // trac\u00e9 de l'\u00e9clair : ligne bris\u00e9e du haut de l'\u00e9cran vers le doigt\n        float y = px.y / max(ep.y, 1.0);\n        float x = ep.x + (fbm(vec2(y * 6.0, floor(uTime * 0.0) + ep.x * 0.01)) - 0.5) * 260.0 * (1.0 - y * 0.6);\n        float bolt = y <= 1.0 ? exp(-abs(px.x - x) / 3.0) + 0.35 * exp(-abs(px.x - x) / 28.0) : 0.0;\n        col += vec3(0.8, 0.88, 1.0) * far * fl * (0.85 + bolt * 1.6);   // l'\u00e9clair reste DERRI\u00c8RE Ar\u00e8s\n    }\n    return col;\n}\n\nvec4 agsl_main(vec2 px) {\n    float k = imgScale();\n    vec2 ip = toImg(px);\n    float lv = uLive;\n\n    // parallaxe (2 it\u00e9rations : la profondeur est relue \u00e0 la position d\u00e9cal\u00e9e)\n    vec2 par = uTilt * vec2(16.0, 12.0) / k;\n    vec4 d = D(ip);\n    vec2 q = ip + par * (float(d.r) - 0.5);\n    d = D(q);\n    q = ip + par * (float(d.r) - 0.5);\n    d = D(q);\n\n    // direction du coup de pinceau\n    vec2 cs = vec2(d.g, d.b) * 2.0 - 1.0;\n    float th = 0.5 * atan(cs.y, cs.x);\n    vec2 v = flowSign(vec2(cos(th), sin(th)));\n    float m = float(d.a) * lv;\n\n    float flowBoost = 1.0;\n    // (l'\u00e9v\u00e9nement peut acc\u00e9l\u00e9rer l'\u00e9coulement : calcul d'abord sans couleur)\n    if (uEvent.z < 6.0) {\n        if (uScene < 0.5) flowBoost += 2.5 * exp(-uEvent.z * 1.2);\n        else if (uScene < 1.5) flowBoost += 3.0 * exp(-uEvent.z * 2.2);\n    }\n    // souffle du doigt : pousse la mati\u00e8re vivante autour du contact\n    vec2 tp = toImg(uTouch.xy);\n    float tr = length(ip - tp);\n    vec2 push = (ip - tp) / max(tr, 1.0) * uTouch.w * exp(-tr * tr / (220.0 * 220.0 / (k * k))) * 14.0;\n\n    // flowmap \u00e0 deux phases, phase d\u00e9cal\u00e9e par un bruit lent (pas de pulsation globale)\n    float speed = (uScene < 1.5 ? 0.22 : 0.12) * flowBoost;\n    float ph = uTime * speed + fbm(ip * 0.004) * 2.0;\n    float f1 = fract(ph), f2 = fract(ph + 0.5);\n    float amp = (uScene < 1.5 ? 26.0 : 34.0) * m;\n    vec2 wob = (vec2(fbm(ip * 0.012 + uTime * 0.15), fbm(ip * 0.012 - uTime * 0.13 + 7.0)) - 0.5) * 8.0 * m;\n    vec2 o1 = v * (f1 - 0.5) * amp + wob + push * m;\n    vec2 o2 = v * (f2 - 0.5) * amp + wob + push * m;\n    float w = abs(1.0 - 2.0 * f1);\n    vec3 col = mix(vec3(P(q - o1).rgb), vec3(P(q - o2).rgb), w);\n\n    // flamboiement (feu : rouge/orang\u00e9 satur\u00e9), ind\u00e9pendant de la teinte de la palette\n    float lum = dot(col, vec3(0.299, 0.587, 0.114));\n    float warm = clamp((col.r - col.b) * 1.6, 0.0, 1.0);\n    float flick = fbm(ip * 0.008 + vec2(0.0, uTime * 0.9)) - 0.5;\n    col *= 1.0 + flick * 0.35 * m * warm;\n\n    // lumi\u00e8re chaude sous le doigt, model\u00e9e par le relief (gradient de profondeur)\n    if (uTouch.w > 0.001) {\n        float e = 3.0;\n        float dx = float(D(q + vec2(e, 0)).r - D(q - vec2(e, 0)).r);\n        float dy = float(D(q + vec2(0, e)).r - D(q - vec2(0, e)).r);\n        vec3 n = normalize(vec3(-dx * 40.0, -dy * 40.0, 1.0));\n        vec3 L = normalize(vec3((tp - q) / 300.0, 0.6));\n        float fall = exp(-tr * tr * k * k / (380.0 * 380.0));\n        float diff = clamp(dot(n, L), 0.0, 1.0);\n        // lumi\u00e8re \u00ab glacis \u00bb : ravive les couleurs pr\u00e9sentes (comme une torche sur la toile) au lieu d'un voile\n        vec3 li = vec3(1.0, 0.62, 0.32) * uTouch.w * fall * (0.25 + 0.75 * diff);\n        col = col * (1.0 + 1.1 * li) + li * 0.06;\n    }\n\n    col = scene_event(px, q, d, col, flowBoost);\n\n    // braises : trois couches de particules qui montent (plus denses pr\u00e8s du feu)\n    if (uScene < 1.5 || uEvent.z < 2.0) {\n        vec3 emb = vec3(0.0);\n        for (int l = 0; l < 3; l++) {\n            float fl = float(l);\n            float cell = 46.0 + fl * 30.0;\n            vec2 g = px / cell + vec2(0.0, uTime * (0.35 + fl * 0.22)) + vec2(sin(uTime * 0.4 + fl) * 0.3, 0.0);\n            vec2 id = floor(g);\n            float h = hash21(id + fl * 17.0);\n            if (h > 0.86) {\n                vec2 c = vec2(hash21(id + 3.1), hash21(id + 5.7)) * 0.8 + 0.1;\n                float s = length(fract(g) - c) * cell;\n                float life = 0.5 + 0.5 * sin(uTime * (2.0 + h * 5.0) + h * 40.0);\n                emb += vec3(1.0, 0.45 + 0.3 * h, 0.12) * exp(-s * s / (2.0 + fl * 2.5)) * life * (1.2 - fl * 0.3);\n            }\n        }\n        float near = uScene < 0.5 ? 0.6 + 0.6 * m : 0.4 + 0.9 * warm;\n        col += emb * near * lv;\n    }\n\n    // grain de toile + vignette l\u00e9g\u00e8re\n    vec2 cp = ip * 0.9;\n    float weave = (sin(cp.x * 2.1) * sin(cp.y * 2.1)) * 0.012 + (hash21(floor(cp)) - 0.5) * 0.018;\n    col += weave * (0.5 + lum);\n    vec2 uv = px / uRes - 0.5;\n    col *= 1.0 - 0.35 * dot(uv, uv);\n\n    col = clamp(col, 0.0, 1.0) * uFade;\n    return vec4(vec3(col), 1.0);\n}\n\nvoid main(){ fragOut = agsl_main(vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y)); }\n"};</script>
+<script>
+(function () {
+  'use strict';
+  const C = window.ARES_PAINTING;
+  const cv = document.getElementById('gl');
+  const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'low-power' });
+  if (!gl) { document.body.innerHTML = '<p style="color:#ff4438;font:16px monospace">WebGL2 indisponible</p>'; return; }
+  let fpsCap = 60;
+  window.wallpaperPropertyListener = { applyUserProperties: (p) => { if (p.fps) fpsCap = p.fps.value; } };
+  const VS = '#version 300 es\nconst vec2 P[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));\nvoid main(){gl_Position=vec4(P[gl_VertexID],0,1);}';
+  function sh(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, C.shader));
+  gl.linkProgram(p); gl.useProgram(p); gl.bindVertexArray(gl.createVertexArray());
+  const U = {}; const u = (n) => (n in U ? U[n] : (U[n] = gl.getUniformLocation(p, n)));
+  let img = [1920, 1080], loaded = 0;
+  ['paint', 'data', 'live'].forEach((n, i) => {
+    const im = new Image();
+    im.onload = () => {
+      gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, im);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.useProgram(p); gl.uniform1i(u(n), i);
+      if (n === 'paint') img = [im.naturalWidth, im.naturalHeight];
+      loaded++;
+    };
+    im.src = n + '.webp';
+  });
+  let px = 0, py = 0, lastMove = -10, touchW = 0, tilt = [0, 0], ev = [0, 0, 99], evT0 = null, fade = 0;
+  const now = () => performance.now() / 1000;
+  const dpr = () => window.devicePixelRatio || 1;
+  addEventListener('mousemove', (e) => { px = e.clientX * dpr(); py = e.clientY * dpr(); lastMove = now(); });
+  addEventListener('mousedown', (e) => { ev = [e.clientX * dpr(), e.clientY * dpr(), 0]; evT0 = now(); });
+  const t0 = now(); let last = t0, lastDraw = 0;
+  function frame() {
+    requestAnimationFrame(frame);
+    const t = now(), dt = Math.min(0.1, t - last); last = t;
+    const W = Math.round(innerWidth * dpr()), H = Math.round(innerHeight * dpr());
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const moving = t - lastMove < 1.5;
+    touchW += ((moving ? 1 : 0) - touchW) * (1 - Math.exp(-dt * 4));
+    let tx = (px / W - 0.5) * 1.6, ty = (py / H - 0.5) * 1.2;
+    if (!moving) { tx *= 0.6; ty *= 0.6; }
+    tilt[0] += (tx - tilt[0]) * (1 - Math.exp(-dt * 3)); tilt[1] += (ty - tilt[1]) * (1 - Math.exp(-dt * 3));
+    if (evT0 !== null) ev[2] = t - evT0;
+    if (loaded < 3) return;
+    fade = Math.min(1, fade + dt * 1.2);
+    const busy = moving || ev[2] < 3 || fade < 1;
+    const interval = 1 / (busy ? fpsCap : Math.min(30, fpsCap));
+    if (t - lastDraw < interval * 0.9) return;
+    lastDraw = t;
+    gl.viewport(0, 0, W, H);
+    gl.uniform2f(u('uRes'), W, H); gl.uniform2f(u('uImg'), img[0], img[1]);
+    gl.uniform1f(u('uTime'), (t - t0) % 3600); gl.uniform1f(u('uScene'), C.scene);
+    gl.uniform4f(u('uTouch'), px, py, touchW > 0.5 ? 1 : 0, touchW);
+    gl.uniform2f(u('uTilt'), tilt[0], tilt[1]); gl.uniform3f(u('uEvent'), ev[0], ev[1], ev[2]);
+    gl.uniform1f(u('uFade'), fade); gl.uniform1f(u('uLive'), 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

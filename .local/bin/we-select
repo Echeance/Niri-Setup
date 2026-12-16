@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Liste les thèmes ARES (6 scènes × normal/ASCII) puis les wallpapers Wallpaper Engine souscrits (Steam Workshop) via rofi,
+# Liste les thèmes ARES (L'Œil d'Arès normal/ASCII + tableaux vivants) puis les wallpapers Wallpaper Engine souscrits (Steam Workshop) via rofi,
 # avec preview miniature, et enregistre le choix pour un lancement automatique (we-start).
 
 set -euo pipefail
@@ -33,7 +33,9 @@ mkdir -p "$CONFIG_DIR"
 
 ARES_PREVIEWS="$HOME/.local/share/ares/previews"
 # scène|nom affiché (même ordre que la ROM)
-ARES_SCENES=("eye|L'Œil d'Arès" "aspis|L'Aspis" "heaume|Le Heaume" "lune|La Lune de sang" "phobos|Phobos & Deimos" "amphore|L'Amphore")
+ARES_SCENES=("eye|L'Œil d'Arès")
+# tableaux vivants (ares-painting)
+ARES_PAINTINGS=("cimier|Le Cimier de feu" "troie|Devant Troie" "char|Le Char de la Terreur")
 
 # Construit les entrées rofi au format "Titre\0icon\x1f/chemin/preview.jpg"
 build_entries() {
@@ -43,6 +45,11 @@ build_entries() {
         sid="${e%%|*}"; name="${e#*|}"
         printf 'ARES — %s (ares:%s:direct)\0icon\x1f%s\n' "$name" "$sid" "$ARES_PREVIEWS/${sid}_direct.jpg"
         printf 'ARES — %s · ASCII (ares:%s:ascii)\0icon\x1f%s\n' "$name" "$sid" "$ARES_PREVIEWS/${sid}_ascii.jpg"
+    done
+    for e in "${ARES_PAINTINGS[@]}"; do
+        sid="${e%%|*}"; name="${e#*|}"
+        [ -d "$HOME/.local/share/ares/paintings/$sid" ] || continue
+        printf 'ARES — %s (ares:%s:painting)\0icon\x1f%s\n' "$name" "$sid" "$ARES_PREVIEWS/${sid}_painting.jpg"
     done
     [ -n "$WORKSHOP_DIR" ] && [ -d "$WORKSHOP_DIR" ] || return 0
     for dir in "$WORKSHOP_DIR"/*/; do
@@ -88,10 +95,10 @@ if [ -z "$choice" ]; then
 fi
 
 # Thème ARES
-if [[ "$choice" =~ \((ares:[a-z]+:(direct|ascii))\)$ ]]; then
+if [[ "$choice" =~ \((ares:[a-z]+:(direct|ascii|painting))\)$ ]]; then
     echo "${BASH_REMATCH[1]}" > "$CONFIG_FILE"
     pkill -x linux-wallpaper 2>/dev/null || true
-    pkill -f "/.local/bin/ares-wallpaper" 2>/dev/null || true
+    pkill -f "/.local/bin/ares-(wallpaper|painting)" 2>/dev/null || true
     setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &
     notify-send "Fond d'écran" "${choice% (*}"
     exit 0
@@ -109,7 +116,7 @@ echo "$id" > "$CONFIG_FILE"
 notify-send "Wallpaper Engine" "Fond enregistré : $choice"
 
 # Lance immédiatement le nouveau fond (sans attendre le prochain redémarrage)
-pkill -f "/.local/bin/ares-wallpaper" 2>/dev/null || true
+pkill -f "/.local/bin/ares-(wallpaper|painting)" 2>/dev/null || true
 pkill -f linux-wallpaperengine 2>/dev/null || true
 # Détecte la sortie physique actuelle (le port DP peut changer).
 root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"

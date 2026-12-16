@@ -34,6 +34,13 @@ root="$("$HOME/.local/bin/wallpaper-output" 2>/dev/null || true)"
 case "$id" in
     ares:*)
         IFS=: read -r _ scene mode <<< "$id"
+        if [ "$mode" = "painting" ]; then
+            args=(--scene "$scene")
+            [ -n "$root" ] && args+=(--output "$root")
+            exec "$HOME/.local/bin/ares-painting" "${args[@]}"
+        fi
+        # scènes v1 retirées (aspis, heaume, lune, phobos, amphore) → l'œil
+        [ "$scene" = "eye" ] || { scene=eye; mode=ascii; }
         args=(--scene "$scene")
         [ "$mode" = "ascii" ] && args+=(--ascii)
         [ -n "$root" ] && args+=(--output "$root")

@@ -5,8 +5,8 @@
 ARES — thèmes animés pour niri (Wayland, wlr-layer-shell) : version PC des fonds d'écran de la ROM Ares
 (RedMagic 10 Air). Mêmes shaders que le téléphone (AGSL, ~/.local/share/ares/shaders), traduits en GLSL au lancement.
 
-Scènes (--scene) : eye (L'Œil d'Arès), aspis, heaume, lune (La Lune de sang, noir/rouge fixe), phobos, amphore ;
---ascii pour la variante ASCII. Palette : ~/.config/ares/palette (ares-theme <id>), suivie en direct.
+Scène (--scene) : eye (L'Œil d'Arès) ; --ascii pour la variante ASCII. (Scènes v1 aspis, heaume, lune, phobos,
+amphore retirées le 2026-12-16 ; les tableaux vivants sont dans ares-painting.) Palette : ~/.config/ares/palette (ares-theme <id>), suivie en direct.
   - le pointeur guide le regard / la torche ; clic = frappe (onde, étincelles) et le récit passe à l'assaut suivant ;
   - clic maintenu = colère / chauffe ; glisser (bouton enfoncé) = faire tourner Mars, l'amphore, incliner le bouclier ;
   - l'œil garde toutes ses humeurs (colère, sommeil, vertige, caresse…) ;
@@ -54,11 +54,6 @@ N_RAMP = 44
 # rotation gardée, géométrie paysage (centre en fractions, rayon = min(aw × l, bh × h)).
 SCENES = {
     "eye": dict(gamma=0.85, expo=1.0, period=0, marks=[], fixed=None, keep=False, geom=(0.5, 0.46, 0.24, 0.34)),
-    "aspis": dict(gamma=1.0, expo=1.5, period=14, marks=[3, 8, 11.5], fixed=None, keep=False, geom=(0.5, 0.50, 0.30, 0.40)),
-    "heaume": dict(gamma=1.0, expo=1.4, period=20, marks=[5, 12, 16], fixed=None, keep=False, geom=(0.5, 0.56, 0.22, 0.27)),
-    "lune": dict(gamma=0.9, expo=1.3, period=16, marks=[2, 4, 6, 9], fixed="sang", keep=False, geom=(0.5, 0.80, 0.62, 1.05)),
-    "phobos": dict(gamma=0.9, expo=1.4, period=30, marks=[6, 15, 24], fixed=None, keep=True, geom=(0.60, 0.52, 0.30, 0.36)),
-    "amphore": dict(gamma=0.85, expo=1.6, period=24, marks=[3, 8, 13, 18], fixed=None, keep=True, geom=(0.5, 0.52, 0.25, 0.27)),
 }
 
 
