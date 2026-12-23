@@ -234,8 +234,8 @@ spawn-at-startup "$HOME/.local/bin/we-start"
 spawn-at-startup "$HOME/.local/bin/we-watch"
 spawn-at-startup "sh" "-c" "GTK_THEME=Adwaita-dark eww daemon"
 spawn-at-startup "sh" "-c" "sleep 2 && eww open clock && eww open battery && eww open desk"
-// au déverrouillage, le thème ARES joue son balayage d'« allumage » (SIGUSR1)
-spawn-at-startup "sh" "-c" "swaylock; pkill -USR1 -f /.local/bin/ares-wallpaper"
+// au déverrouillage, Nocta Œil joue son balayage d'« allumage » (SIGUSR1)
+spawn-at-startup "sh" "-c" "swaylock; pkill -USR1 -f /.local/bin/nocta-eye"
 
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
@@ -377,8 +377,7 @@ binds {
     Mod+A hotkey-overlay-title="Panneau de contrôle" { spawn "$HOME/.local/bin/control-center" "toggle"; }
     Mod+F1 hotkey-overlay-title="Liste des raccourcis" { spawn "$HOME/.local/bin/control-center" "keys"; }
     Mod+Shift+A hotkey-overlay-title="Casque Bluetooth : connecter / déconnecter" { spawn "$HOME/.local/bin/control-center" "bt-headset"; }
-    Mod+Shift+B hotkey-overlay-title="ARES palette" { spawn "$HOME/.local/bin/ares-theme" "menu"; }
-    Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "sh" "-c" "swaylock; pkill -USR1 -f /.local/bin/ares-wallpaper"; }
+    Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "sh" "-c" "swaylock; pkill -USR1 -f /.local/bin/nocta-eye"; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
     // Note: the entire command goes as a single argument. It's passed verbatim to `sh -c`.

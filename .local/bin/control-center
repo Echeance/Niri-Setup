@@ -531,7 +531,6 @@ CATEGORIES = ["Applications", "Fenêtres", "Déplacer", "Taille", "Bureaux", "É
 # Début de commande -> (catégorie, description)
 SPAWNS = [("kitty", "Applications", "Terminal"), ("appdrawer", "Applications", "Lancer une application"),
           ("we-select", "Applications", "Choisir le fond d'écran"),
-          ("ares-theme menu", "Applications", "Choisir la palette de couleurs"),
           ("control-center toggle", "Applications", "Panneau de contrôle"),
           ("control-center keys", "Applications", "Afficher les raccourcis"),
           ("control-center bt-headset", "Applications", "Connecter / déconnecter le casque"),
@@ -704,7 +703,7 @@ def launch(what):
     cmds = {
         "screenshot": "niri msg action screenshot",
         "picker": 'c=$(hyprpicker -a) && [ -n "$c" ] && notify-send -a control-center "Couleur copiée" "$c"',
-        "lock": "swaylock; pkill -USR1 -f '/.local/bin/(ares-wallpaper|nocta-eye)'",
+        "lock": "swaylock; pkill -USR1 -f '/.local/bin/nocta-eye'",
         "power": '"$HOME/.local/bin/powermenu"',
         "bluetooth": "blueman-manager",
         "audio": "pavucontrol",

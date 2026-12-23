@@ -5,11 +5,10 @@
 // Tous les pixels d'une cellule calculent la même valeur : rendu entièrement GPU, aucun bitmap intermédiaire.
 // Le même fichier est rendu sur PC par scripts/da/eye_preview.py (traduction GLSL) pour les aperçus.
 
-// ARES — scène « L'Œil d'Arès » (AresEye) : l'œil du dieu, un vrai globe 3D, qui regarde à travers l'ouverture
-// en amande de son casque corinthien. Il suit le doigt, cligne, s'ennuie, s'endort ; provoqué, il entre en colère
-// (veines, pupille fendue, iris incandescent, braises, glitch) et le métal du casque rougit autour de lui.
-// Pilotée par EyeBrain (et non AresBrain) : uniformes propres ci-dessous. Couleurs = palette (uAcc, uDeep, uHot…).
-
+uniform float2 uRes;
+uniform float2 uCell;      // taille d'une cellule (px)
+uniform float uGlyphs;     // nombre de glyphes de la rampe (les 4 directionnels suivent)
+uniform float uTime;       // secondes
 uniform float2 uCenter;    // centre de l'œil (px)
 uniform float uR;          // rayon du globe (px)
 uniform float2 uGaze;      // direction du regard (x droite, y haut), |uGaze| < 0.8
@@ -21,37 +20,55 @@ uniform float uAnger;      // 0..1
 uniform float uVeins;      // 0..1 croissance des veines
 uniform float uGlow;       // 0..1 iris incandescent
 uniform float uEmber;      // 0..1 braises
+uniform float uGlitch;     // 0..1
+uniform float uFade;       // 0..1 opacité globale (défilement des pages)
+uniform float uSeed;
+uniform float4 uRipple;    // onde de choc : centre (px), âge (s), force 0..1 (0 = aucune)
 uniform float uSpiral;     // 0..1 vertige : fibres de l'iris en tourbillon
+uniform float uHeart;      // 0..1 battement (en charge) : iris qui pulse + halo
+uniform float uScan;       // 0..1 position de la ligne de balayage (fraction de la hauteur), < 0 = aucune
+uniform shader glyphs;
 
+const float PI = 3.14159265;
 const float IRIS_SIN = 0.56;   // sin(34°) : rayon angulaire de l'iris (un peu plus grand que nature)
 
-// métal du casque autour de l'ouverture en amande (p en unités du globe, y vers le haut) ; x < 0 si hors métal
-float3 helmetPlate(float2 p, float W2) {
-    float xn = clamp(p.x / W2, -1.0, 1.0);
-    float base = max(0.0, 1.0 - xn * xn);
-    float upO = 0.92 * pow(base, 0.55) + 0.10 + 0.06 * xn;       // coin extérieur relevé
-    float loO = -0.62 * pow(base, 0.80) - 0.08;
-    float dEdge = abs(p.x) > W2 ? length(float2(abs(p.x) - W2, p.y - 0.01)) : max(p.y - upO, loO - p.y);
-    if (dEdge < 0.0) return float3(-1.0);
-    float lip = exp(-dEdge * 9.0);
-    float side = p.y > 0.0 ? 1.0 : -1.0;
-    float2 g = float2(0.0, -side * lip * 1.6) + p * float2(0.10, 0.16);
-    // arcade sourcilière gravée, nasal (côté intérieur, à gauche) en relief
-    float browY = upO + 0.30;
-    float browL = fill(abs(p.y - browY) - 0.012, 0.01) * step(0.0, p.y) * smoothstep(1.9, 1.2, abs(p.x));
-    g.y += browL * 0.8 * sign(p.y - browY);
-    // martelage fin (bruit de valeur, pas de facettes)
-    g += (float2(fbm(p * 7.0), fbm(p * 7.0 + 5.3)) - 0.5) * 0.30;
-    float3 n = normalize(float3(-g, 1.0));
-    float3 L = normalize(float3(-0.35, 0.60, 0.72));
-    float3 b3 = mix(uMetal, uHot, 0.25) * (0.80 - 0.25 * smoothstep(0.5, 0.85, fbm(p * 2.0 + uSeed)));
-    float heat = uAnger * exp(-dEdge * 2.2) * (0.75 + 0.25 * sin(uTime * 7.5)) + uHeart * 0.25 * exp(-dEdge * 3.0);
-    float3 c = metalShade(b3, n, L, 0.40, uHot, clamp(heat, 0.0, 1.0));
-    c *= 1.0 - 0.6 * browL;
-    c *= smoothstep(0.0, 0.035, dEdge) * 0.85 + 0.15;
-    // on ne voit que le haut du visage du dieu : le métal s'éteint vers les bords
-    c *= 0.62 * smoothstep(2.05, 1.15, length(p * float2(0.62, 1.05)));
-    return c;
+float sq(float x) {
+    return x * x;   // pow(x, 2.0) est indéfini pour x < 0 en SkSL/GLSL
+}
+
+float hash21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+// bruit de valeur, périodique en x (période px) pour les coordonnées angulaires
+float vnoiseP(float2 p, float px) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float i0 = mod(i.x, px);
+    float i1 = mod(i.x + 1.0, px);
+    float a = hash21(float2(i0, i.y));
+    float b = hash21(float2(i1, i.y));
+    float c = hash21(float2(i0, i.y + 1.0));
+    float d = hash21(float2(i1, i.y + 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float vnoise(float2 p) {
+    return vnoiseP(p, 1000.0);
+}
+
+float fbm(float2 p) {
+    float s = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + float2(17.1, 9.2);
+        a *= 0.5;
+    }
+    return s;
 }
 
 // Renvoie la couleur linéaire de l'œil au point p (unités du globe, y vers le haut).
@@ -94,9 +111,9 @@ float3 eye(float2 p, out float dirOut) {
         // ---- sclérotique ----
         float phi = acos(clamp(cA, -1.0, 1.0));     // angle depuis le centre de l'iris
         float per = smoothstep(0.55, 1.45, phi);
-        float3 scl = mix(uInk * 0.90, mix(uInk * 0.62, uDeep * 1.6, 0.45), per * 0.70);
+        float3 scl = mix(float3(0.88, 0.85, 0.81), float3(0.74, 0.45, 0.42), per * 0.70);
         scl *= 0.88 + 0.24 * fbm(float2(thn * 20.0, phi * 6.0) + uSeed);
-        scl = mix(scl, mix(uDeep, uAcc, 0.4), uAnger * 0.35 * per);
+        scl = mix(scl, float3(0.66, 0.24, 0.21), uAnger * 0.35 * per);
         // veines : crêtes de bruit dans le repère du globe (elles tournent avec l'œil)
         float2 vc = float2(thn * 9.0, phi * 3.2 + uSeed);
         float warp = fbm(vc * 1.7 + 3.1);
@@ -107,7 +124,7 @@ float3 eye(float2 p, out float dirOut) {
         float phi0 = mix(1.30, 0.62, uVeins);
         float vm = smoothstep(phi0, phi0 + 0.30, phi) * (0.30 + 0.70 * uVeins);
         float pulse = 0.85 + 0.15 * sin(uTime * 7.5) * uAnger;
-        scl = mix(scl, mix(uDeep, uAcc, 0.55), clamp(vein * vm * pulse * 1.4, 0.0, 0.95));
+        scl = mix(scl, float3(0.85, 0.04, 0.03), clamp(vein * vm * pulse * 1.4, 0.0, 0.95));
         scl *= lam;
         // coin interne (caroncule) et bords profonds
         float car = smoothstep(-0.78, -1.02, p.x) * smoothstep(0.25, 0.0, abs(p.y + 0.05));
@@ -131,12 +148,12 @@ float3 eye(float2 p, out float dirOut) {
             float fur = 0.5 + 0.5 * sin(r * 58.0 + 3.0 * vnoiseP(float2(thn * 17.0, 4.0), 17.0));
             float lim = smoothstep(0.86, 1.0, r);
 
-            float3 inner = mix(uHot, uAcc, 0.35);
-            float3 mid = uAcc * 0.92;
-            float3 deep = uDeep * 0.55;
+            float3 inner = float3(1.00, 0.40, 0.14);
+            float3 mid = float3(0.90, 0.08, 0.05);
+            float3 deep = float3(0.32, 0.01, 0.01);
             float3 ic = mix(inner, mid, smoothstep(pr, crR + 0.12, r));
             ic = mix(ic, deep, smoothstep(0.66, 1.0, r) * 0.55);
-            ic = mix(ic, uHot, uGlow * 0.45 * (1.0 - smoothstep(pr, 0.8, r)));
+            ic = mix(ic, float3(1.0, 0.62, 0.20), uGlow * 0.45 * (1.0 - smoothstep(pr, 0.8, r)));
             float b = 0.58 + 1.25 * fibS;
             b *= 1.0 + 0.55 * ring;
             b *= 1.0 - 0.75 * cryp;
@@ -151,7 +168,7 @@ float3 eye(float2 p, out float dirOut) {
             float2 pq = q / IRIS_SIN;
             float pd = length(float2(pq.x * (1.0 + uSlit * 3.2), pq.y * (1.0 - uSlit * 0.15)));
             float pm = smoothstep(pr + 0.015, pr - 0.015, pd);
-            float3 pupC = uDeep * 1.3 * uAnger * 0.55 * (1.0 - pd / max(pr, 0.01));
+            float3 pupC = float3(0.55, 0.03, 0.0) * uAnger * 0.55 * (1.0 - pd / max(pr, 0.01));
             irisC = mix(irisC, pupC, pm);
 
             float ie = smoothstep(1.03, 0.97, r);
@@ -216,42 +233,112 @@ float3 eye(float2 p, out float dirOut) {
             fall = max(fall, 0.55 * exp(-sq((p.y - creaseY) / 0.05)) * smoothstep(0.05, 0.3, base));
         }
         col = skin * fall;
-        float3 hp = helmetPlate(p, 1.45);
-        if (hp.x >= 0.0) col = hp;
         // battement (en charge) : halo rouge qui respire autour de l'œil
         if (uHeart > 0.01) {
-            col = max(col, uAcc * 0.80 * uHeart * 0.22 * exp(-d * 6.0)
+            col = max(col, float3(0.75, 0.05, 0.03) * uHeart * 0.22 * exp(-d * 6.0)
                            * smoothstep(1.7, 0.8, length(p * float2(0.72, 1.25))));
         }
     }
     return col;
 }
 
-float3 scene(float2 px, out float dir) {
-    float2 p = (px - uCenter) / uR;
+half4 main(float2 fragCoord) {
+    float2 cellIdx = floor(fragCoord / uCell);
+    float2 local = fragCoord - cellIdx * uCell;
+
+    // glitch : décalage horizontal de lignes entières
+    float tq = floor(uTime * 14.0);
+    float rh = hash21(float2(cellIdx.y, tq));
+    float2 ci = cellIdx;
+    if (rh < uGlitch * 0.10) {
+        ci.x += floor((hash21(float2(tq, cellIdx.y)) - 0.5) * 30.0 * uGlitch);
+    }
+
+    float2 cpx = (ci + 0.5) * uCell;
+    // onde de choc : anneau qui part du centre, déplace les cellules radialement et brille
+    float ringE = 0.0;
+    if (uRipple.w > 0.001) {
+        float2 rv = (cpx - uRipple.xy) / uR;
+        float rd = length(rv);
+        float front = uRipple.z * 2.6;                        // rayon de l'anneau (R)
+        float fade = uRipple.w * (1.0 - smoothstep(0.0, 1.6, uRipple.z));
+        ringE = exp(-sq((rd - front) / 0.16)) * fade;
+        cpx -= (rv / max(rd, 1e-3)) * ringE * 0.22 * uR;
+    }
+    float2 p = (cpx - uCenter) / uR;
     p.y = -p.y;
-    dir = -10.0;
+
+    float dir = -10.0;
     float3 c = float3(0.0);
-    if (length(p * float2(0.60, 1.0)) < 2.7) {
+    if (length(p * float2(0.72, 1.25)) < 2.5) {
         c = eye(p, dir);
     }
-    // braises qui montent (colère), au grain des cellules
+
+    // braises qui montent (colère)
     if (uEmber > 0.01) {
-        float2 ci = floor(px / uCell);
         float h = hash21(float2(ci.x, 7.0 + uSeed));
         float sp = 0.10 + 0.22 * h;
         float rows = uRes.y / uCell.y;
         float ph = fract(h * 13.7 + uTime * sp);
         float ey = (uCenter.y / uCell.y + 6.0) - ph * rows * 0.75;
         float near = 1.0 - smoothstep(0.0, 1.2, abs(ci.y - floor(ey)));
-        float spread = smoothstep(1.9, 0.6, abs((px.x - uCenter.x) / uR));
+        float spread = smoothstep(1.9, 0.6, abs((cpx.x - uCenter.x) / uR));
         float on = step(1.0 - 0.55 * uEmber, hash21(float2(ci.x, floor(h * 50.0 + uTime * sp))));
-        float2 lc = (fract(px / uCell) - 0.5) * float2(1.0, 1.75);
-        float e = near * spread * on * (1.0 - ph) * uEmber * smoothstep(0.55, 0.05, length(lc));
+        float e = near * spread * on * (1.0 - ph) * uEmber;
         if (e > 0.05) {
-            c = max(c, mix(uAcc, uHot, 0.5) * (0.35 + 0.65 * e));
+            c = max(c, float3(1.0, 0.36, 0.08) * (0.35 + 0.65 * e));
             dir = -10.0;
         }
     }
-    return c;
+
+    // onde de choc : anneau lumineux (rouge Signal)
+    if (ringE > 0.04) {
+        c = max(c, float3(1.0, 0.27, 0.22) * ringE * 0.75);
+        dir = -10.0;
+    }
+    // balayage : ligne rouge qui descend, traînée qui s'efface derrière elle
+    if (uScan >= 0.0) {
+        float rows = uRes.y / uCell.y;
+        float ly = uScan * rows;
+        float dy = ly - ci.y;                                   // > 0 : déjà balayé
+        float line = 1.0 - smoothstep(0.0, 1.5, abs(dy));
+        float trail = dy > 0.0 ? exp(-dy / 5.0) * 0.35 : 0.0;
+        float on = step(0.45, hash21(ci + floor(uTime * 20.0)));
+        float sv = max(line, trail * on);
+        if (sv > 0.05) {
+            c = max(c, float3(1.0, 0.27, 0.22) * sv);
+            if (line > 0.5) dir = -10.0;
+        }
+    }
+
+    // poussière (scintillement très rare, fond OLED)
+    float dust = hash21(ci + floor(uTime * 0.35 + hash21(ci) * 9.0));
+    if (dust > 0.9975 && dot(c, float3(1.0)) < 0.05) {
+        c = float3(0.16, 0.15, 0.15);
+    }
+
+    float lum = dot(c, float3(0.299, 0.587, 0.114));
+    float mx = max(max(c.r, c.g), c.b);
+    if (mx < 0.018) {
+        return half4(0.0);
+    }
+    // valeur : la luminance seule écraserait le rouge (iris) ; tramage pour casser les séquences répétées
+    float v = max(lum * 1.10, mx * 0.80);
+    float l = clamp(pow(v, 0.85) + (hash21(ci * 1.37 + 0.5) - 0.5) * 0.07, 0.0, 1.0);
+    float gi = floor(l * (uGlyphs - 1.0) + 0.5);
+    if (dir > -9.0 && l > 0.10) {
+        // - \ | /  (y écran vers le haut)
+        float a = mod(dir + PI / 8.0, PI);
+        gi = uGlyphs + floor(a / (PI / 4.0));
+    }
+    if (uGlitch > 0.0 && hash21(ci + tq * 1.7) < uGlitch * 0.05) {
+        gi = floor(hash21(ci * 3.1 + tq) * (uGlyphs - 1.0));
+    }
+    gi = max(gi, 1.0);
+    float2 gp = float2(gi * uCell.x + local.x, local.y);
+    float a = glyphs.eval(gp).a;
+    // teinte : couleur normalisée, éclairée selon la luminance (les caractères clairsemés restent lisibles)
+    float3 tint = (c / mx) * clamp(0.30 + 0.85 * pow(mx, 0.7), 0.0, 1.0);
+    float k = a * uFade;
+    return half4(half3(tint * k), half(k));
 }

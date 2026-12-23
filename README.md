@@ -1,6 +1,6 @@
 # Niri-Setup
 
-Personal Niri configuration for Arch Linux / CachyOS: niri, eww, rofi, the **ARES** animated themes and Wallpaper Engine for the desktop, plus fish, Starship and fastfetch for the shell, all in the **Braise** palette.
+Personal Niri configuration for Arch Linux / CachyOS: niri, eww, rofi, the **Nocta Œil** animated wallpaper and Wallpaper Engine for the desktop, plus fish, Starship and fastfetch for the shell, all in the **Braise** palette.
 
 Based on [niri-land](https://github.com/kianblakley/niri-land/tree/main).
 
@@ -32,7 +32,7 @@ The script:
 | Part | Files |
 |---|---|
 | Compositor | `.config/niri/config.kdl`: animations (springs, "pop" window open/close), shadows, no gaps |
-| Monitors and animated wallpaper | `.local/bin/display-auto`, `ares-painting`, `ares-wallpaper`, `ares-theme` (Mod+Shift+B), `we-start`, `we-select` (Mod+B), `we-watch`, `wallpaper-output`, `.local/share/ares`, `wallpaper-engine/` |
+| Monitors and animated wallpaper | `.local/bin/display-auto`, `nocta-eye`, `we-start`, `we-select` (Mod+B), `we-watch`, `wallpaper-output`, `.local/share/nocta-eye` |
 | Widgets and menus | `.config/eww`, `.config/rofi`, `.local/bin/appdrawer` (Mod+D), `powermenu` (Mod+P), `control-center` (Mod+A, Mod+F1), `volumeosd`, `battery-status` |
 | Shell | `.config/fish` (theme, abbreviations, fzf functions; type `aide`), `.config/starship.toml` |
 | Terminal | `.config/kitty/custom.conf`: Braise palette, transparency, tuned for 240 Hz |
@@ -42,8 +42,7 @@ The script:
 ### Desktop widgets and control panel
 
 The eww widgets are set like a printed plate around the eye: no boxes, no icons, just type on black. State is carried
-by the lettering (active is bright italic, inactive is dimmed), with a single ember accent that follows the ARES
-palettes. Volume is a graduated dial with a needle to drag.
+by the lettering (active is bright italic, inactive is dimmed), with a single ember accent. Volume is a graduated dial with a needle to drag.
 
 | Shortcut | Effect |
 |---|---|
@@ -75,30 +74,22 @@ palettes. Volume is a graduated dial with a needle to drag.
 - **Steam**: the Wallpaper Engine Workshop folder is found in a native, `~/.steam` or Flatpak install, or in any
   other Steam library listed in `libraryfolders.vdf`.
 
-### ARES animated theme (default wallpaper)
+### Nocta Œil (default wallpaper)
 
-The live wallpaper of my Ares Android ROM (named after the Greek god of war), drawn on the GPU with the **same
-shaders as the phone** (AGSL translated to GLSL at launch) by `.local/bin/ares-wallpaper` (Python + GTK4 +
-gtk4-layer-shell).
+An interactive ASCII eye drawn on the GPU (`.local/bin/nocta-eye`, Python + GTK4 + gtk4-layer-shell). It is the PC
+port of the live wallpaper of my Nocta Android ROM and uses the same shader (`.local/share/nocta-eye/eye.agsl`).
+`install.sh` makes it the default wallpaper; Mod+B still lists it first, then the Wallpaper Engine wallpapers.
 
-**Eye of Ares** (normal and ASCII): the god's eye behind his helmet blinks, gets bored, falls asleep and rages when
-provoked; it follows the pointer (click the iris, rub it, circle it, stroke above it).
-
-- **Mod+B** (`we-select`) lists the ARES themes with previews, then the Wallpaper Engine wallpapers.
-  `install.sh` makes the ASCII Eye of Ares the default (the old `nocta-eye` name still works; a theme that no longer
-  exists falls back to the eye).
-- **Mod+Shift+B** (`ares-theme menu`, or `ares-theme <palette>`): Ares palettes (`sang`, `airain`, `torche`,
-  `thrace`, `pourpre`, `phobos`) recolour the eye live and the desktop (kitty, Starship, fish, btop, eww, niri
-  focus ring). `ares-theme braise` restores the Braise colours exactly.
-- Power: full speed only while something moves, 30 fps at rest, 8 fps asleep.
-- `wallpaper-engine/`: the eye as Wallpaper Engine **web** projects (Windows: open the folder in the Wallpaper Engine
-  editor, or copy it into `myprojects`). Properties: palette, ASCII, max fps.
-- `ares-painting` plays extra painted themes from `~/.local/share/ares/paintings/<name>/` when present (none ship
-  with this repository).
+- It follows the pointer over the desktop, blinks, gets bored and falls asleep (sooner between 23:00 and 06:00).
+- Click the iris or rub the eye with the button held: it gets angry (veins, slit pupil, embers, glitch, then an eruption).
+- Double click: shock wave. Circle the eye twice with the pointer: it gets dizzy.
+- Stroke slowly above or below the eye with the button held: it is happy (little hearts).
+- On a laptop that is charging: heartbeat. When you unlock (swaylock): red "power-on" scan.
+- It draws 60 frames per second while something moves, 24 at rest and 8 while asleep.
 
 ### Wallpaper Engine
 
-- `we-start` restores the last wallpaper chosen with `we-select` when niri starts (Eye of Ares if none).
+- `we-start` restores the last wallpaper chosen with `we-select` when niri starts (Nocta Œil if none).
 - `we-watch` relaunches it when the monitor is turned off and on again: niri closes the wallpaper surface when the DisplayPort output disconnects.
 - The wallpaper's sound is muted (`--silent`) and its audio stream is marked *passive*, so the audio output can go to sleep. Otherwise some USB headphone adapters hiss constantly.
 - You need Steam and the Wallpaper Engine game, installed.
