@@ -78,7 +78,11 @@ if command -v upower >/dev/null; then
 fi
 
 if (( ${#entries[@]} )); then
-    printf '%s\n' "${entries[@]}" | jq -cs .
+    # Écouteurs dont control-center connaît les deux batteries : champ « levels » [gauche, droite]
+    levels="$(cat "${XDG_RUNTIME_DIR:-/tmp}/control-center.levels.json" 2>/dev/null)"
+    jq -e . >/dev/null 2>&1 <<< "$levels" || levels='{}'
+    printf '%s\n' "${entries[@]}" | jq -cs --argjson l "$levels" \
+        'map(. as $e | . + {levels: ([$l[] | select(.name == $e.name) | .levels][0] // [])})'
 else
     echo '[]'
 fi

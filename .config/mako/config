@@ -3,6 +3,13 @@ background-color=#080808e6
 border-size=0
 border-radius=8
 
+# Disparition au bout de 6 s, meme si l'application demande a rester ; les urgentes attendent un clic
+default-timeout=6000
+ignore-timeout=1
+
+[urgency=critical]
+default-timeout=0
+
 [app-name=volume]
 anchor=bottom-center
 group-by=app-name

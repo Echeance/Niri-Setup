@@ -7,7 +7,7 @@
   "$HOME/.local/bin/battery-status")
 ;; Bureau caché et feuille fermée : le backend rend son dernier état sans rien relire
 (defpoll ctl :interval "3s"
-  :initial '{"bt":{"on":false,"scanning":false,"devices":[]},"audio":{"vol":0,"muted":false,"sinks":[],"mic_muted":false},"headset":{"active":false,"card":"","codec":"","rate":"","codecs":[],"ldac":"auto","autoswitch":true},"profile":"","media":{"active":false,"playing":false,"title":"","artist":""},"dnd":false,"sys":{"cpu":-1,"gpu":-1,"ram":0}}'
+  :initial '{"bt":{"on":false,"scanning":false,"devices":[]},"audio":{"vol":0,"muted":false,"sinks":[],"mic_muted":false},"headset":{"active":false,"card":"","codecs":[],"bitrates":[],"unit":"","rates":[],"autoswitch":true},"profile":"","media":{"active":false,"playing":false,"title":"","artist":""},"dnd":false,"sys":{"cpu":-1,"gpu":-1,"ram":0}}'
   "$HOME/.local/bin/control-center state")
 (defpoll shortcuts :interval "60s" :initial '{"cats":[],"items":{},"columns":[]}'
   "$HOME/.local/bin/control-center shortcuts")
@@ -26,7 +26,7 @@
 (defwindow clock
   :monitor 0
   :namespace "eww-clock"
-  :geometry (geometry :x "64px" :y "28px" :width "300px" :height "130px" :anchor "top left")
+  :geometry (geometry :x "64px" :y "28px" :width "300px" :height "150px" :anchor "top left")
   :stacking "bottom"
   :exclusive false
   :focusable false
@@ -39,7 +39,9 @@
       (box :orientation "h" :space-evenly false :spacing 14 :halign "end"
         (label :class "small" :valign "center" :show-truncated false
                :text {b.charging ? "${b.name}, en charge" : b.name})
-        (label :class "figure ${b.pct < 20 ? "alert" : ""}" :show-truncated false :text {b.pct})))))
+        ;; Écouteurs : gauche puis droite
+        (for n in {arraylength(b.levels) == 2 ? b.levels : "[${b.pct}]"}
+          (label :class "figure ${n < 20 ? "alert" : ""}" :show-truncated false :text n))))))
 
 (defwindow battery
   :monitor 0
@@ -78,7 +80,8 @@
               (label :class "device-name" :halign "start" :limit-width 20 :text {d.name})
               (box :orientation "h" :space-evenly false :spacing 14
                 (label :class "small" :text {bt_busy == d.mac ? "Un instant…" :
-                  d.connected ? (d.battery >= 0 ? "Connecté, ${d.battery} %" : "Connecté") :
+                  d.connected ? (arraylength(d.levels) == 2 ? "Gauche ${d.levels[0]} %   Droite ${d.levels[1]} %" :
+                                 d.battery >= 0 ? "Connecté, ${d.battery} %" : "Connecté") :
                   d.paired ? "Hors ligne" : "À portée"})
                 (label :class "small do" :visible {bt_busy != d.mac}
                        :text {d.connected ? "Déconnecter" : d.paired ? "Connecter" : "Appairer"}))))))
@@ -92,12 +95,17 @@
         (box :orientation "h" :space-evenly false :spacing 16
           (for c in {ctl.headset.codecs}
             (term :text {c.name} :on {c.active} :tip {c.hint} :cmd "codec '${ctl.headset.card}' '${c.profile}'")))
-        (box :orientation "h" :space-evenly false :spacing 16 :visible {ctl.headset.codec == "LDAC"}
-          (term :text "Auto" :on {ctl.headset.ldac == "auto"} :cmd "ldac auto" :tip "Débit adapté au signal")
-          (term :text "990" :on {ctl.headset.ldac == "hq"} :cmd "ldac hq" :tip "990 kbit/s : meilleure qualité, peut couper si le signal est faible")
-          (term :text "660" :on {ctl.headset.ldac == "sq"} :cmd "ldac sq" :tip "660 kbit/s : équilibré")
-          (term :text "330" :on {ctl.headset.ldac == "mq"} :cmd "ldac mq" :tip "330 kbit/s : le plus stable")
-          (label :class "small" :text {ctl.headset.rate}))
+        (box :orientation "h" :space-evenly false :spacing 16 :visible {arraylength(ctl.headset.bitrates) > 0}
+          (box :orientation "h" :space-evenly false :spacing 16
+            (for b in {ctl.headset.bitrates}
+              (term :text {b.label} :on {b.active} :tip {b.hint} :cmd "bitrate ${b.value}")))
+          (label :class "small unit" :text {ctl.headset.unit}))
+        (box :orientation "h" :space-evenly false :spacing 16 :visible {arraylength(ctl.headset.rates) > 0}
+          (box :orientation "h" :space-evenly false :spacing 16
+            (for r in {ctl.headset.rates}
+              (term :text {r.label} :on {r.active} :cmd "rate ${r.value}"
+                    :tip {r.value > 48000 ? "Utile seulement avec de la musique haute résolution" : ""})))
+          (label :class "small unit" :text "kHz"))
         (box :visible full
           (term :cmd "autoswitch" :on {!ctl.headset.autoswitch}
                 :tip "Empêche les applis de basculer le casque en mode appel, de qualité bien moindre"

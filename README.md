@@ -53,9 +53,14 @@ palettes. Volume is a graduated dial with a needle to drag.
 
 - **On the desktop**: time top left, batteries top right; along the bottom, a scrollable shortcut index by category,
   then Bluetooth, power and sound. Everything sits below the windows and is clickable.
-- **Bluetooth**: connect, disconnect, scan and pair. With a headset connected: codec (whatever it supports), LDAC
-  bitrate, and whether apps may switch it to low-quality call mode. The LDAC bitrate is kept in
-  `~/.config/wireplumber/wireplumber.conf.d/60-ldac-quality.conf`.
+- **Bluetooth**: connect, disconnect, scan and pair. With a headset connected: codec, bitrate (LHDC v5, LDAC, AAC) and
+  sample rate, limited to what the headset announces, and whether apps may switch it to low-quality call mode.
+  WirePlumber only reads bitrate and rate at startup, so changing them reconnects the headset (about 5 s). They are
+  kept in `~/.config/wireplumber/wireplumber.conf.d/60-bluetooth-quality.conf` and
+  `~/.config/pipewire/pipewire.conf.d/60-bluetooth-rate.conf`. LHDC needs `pipewire-lhdc-meta` (AUR).
+- **Earbuds**: left and right battery levels for Qualcomm GAIA v3 earbuds (tested on the Moondrop EVO 2), read every
+  5 minutes.
+- **Notifications**: mako hides them after 6 seconds, except urgent ones.
 - **Performance**: power-saver, balanced or performance (`power-profiles-daemon`), CPU and GPU temperature, RAM.
 - **Sound**: volume, output choice, microphone, media controls. "Silence" hides mako notifications except the volume.
 - Everything goes through `.local/bin/control-center`, which barely polls while a window covers the desktop.

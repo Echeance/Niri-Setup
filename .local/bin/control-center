@@ -13,7 +13,9 @@
   control-center sink NOM                change la sortie audio
   control-center mute | mic | dnd        bascules
   control-center codec CARTE PROFIL      change le codec du casque connecté
-  control-center ldac auto|hq|sq|mq      qualité LDAC
+  control-center bitrate VALEUR          débit du codec actif (LHDC, LDAC ou AAC)
+  control-center rate HZ                 fréquence d'échantillonnage du Bluetooth
+  control-center bt-levels MAC           lit les batteries gauche et droite (écouteurs GAIA)
   control-center autoswitch              autorise ou non le passage en mode appel (micro du casque)
   control-center run screenshot|picker|lock|power|bluetooth|audio
 """
@@ -22,12 +24,14 @@ import json
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import time
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-CACHE = os.path.join(RUNTIME, "control-center.v3.json")
+CACHE = os.path.join(RUNTIME, "control-center.v5.json")
 PREV_SINK = os.path.join(RUNTIME, "control-center.sink")
 EWW = ["eww"] + (["-c", os.environ["CC_EWW_CONFIG"]] if os.environ.get("CC_EWW_CONFIG") else [])
 ENV = {**os.environ, "LC_ALL": "C.UTF-8"}
@@ -64,10 +68,8 @@ def detach():
 
 # ---- Bluetooth ----
 def bluetooth():
-    reply = run_json("busctl", "--json=short", "call", "org.bluez", "/",
-                     "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
     adapter, devices = None, []
-    for ifaces in (reply["data"][0] if reply else {}).values():
+    for ifaces in bt_objects():
         def props(name):
             return {k: v["data"] for k, v in ifaces.get(name, {}).items()}
         if "org.bluez.Adapter1" in ifaces and adapter is None:
@@ -80,11 +82,111 @@ def bluetooth():
         devices.append({"mac": d["Address"], "name": d.get("Alias") or d["Address"],
                         "audio": kind.startswith("audio"),
                         "paired": bool(d.get("Paired")), "connected": bool(d.get("Connected")),
-                        "battery": props("org.bluez.Battery1").get("Percentage", -1)})
+                        "battery": props("org.bluez.Battery1").get("Percentage", -1),
+                        "levels": known_levels(d)})
     devices.sort(key=lambda d: (not d["connected"], not d["paired"], d["name"].lower()))
     adapter = adapter or {}
     return {"on": bool(adapter.get("Powered")), "scanning": bool(adapter.get("Discovering")),
             "devices": devices[:8]}
+
+
+# ---- Batteries gauche et droite ----
+# Bluetooth n'annonce qu'un niveau global. Les écouteurs Qualcomm (GAIA v3 : Moondrop EVO 2...) donnent les deux
+# sur leur port série. Une seule requête, en lecture, celle de l'appli officielle ; la liaison est refermée aussitôt.
+LEVELS = os.path.join(RUNTIME, "control-center.levels.json")
+LEVELS_PERIOD = 300
+GAIA_UUID = "00001107-d102-11e1-9b23-00025b00a5a5"
+SPP_UUID = "00001101-0000-1000-8000-00805f9b34fb"
+GAIA_MODELS = re.compile(r"\bEVO ?(2|II)\b", re.I)  # port série simple : jamais vers un modèle inconnu
+
+
+def gaia_uuid(dev):
+    uuids = dev.get("UUIDs", [])
+    if GAIA_UUID in uuids:
+        return GAIA_UUID
+    return SPP_UUID if SPP_UUID in uuids and GAIA_MODELS.search(dev.get("Name", "")) else None
+
+
+def load_levels():
+    try:
+        return json.load(open(LEVELS))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_levels(mac, entry):
+    data = {**load_levels(), mac: entry}
+    with open(LEVELS + ".tmp", "w") as f:
+        json.dump(data, f)
+    os.replace(LEVELS + ".tmp", LEVELS)
+
+
+def known_levels(dev):
+    """[gauche, droite] si connus ; relance une lecture en arrière-plan quand ils datent."""
+    if not dev.get("Connected") or not gaia_uuid(dev):
+        return []
+    entry = load_levels().get(dev["Address"], {})
+    if time.time() > entry.get("next", 0):
+        # Date posée tout de suite : une seule lecture à la fois
+        save_levels(dev["Address"], {**entry, "next": time.time() + 30})
+        subprocess.Popen([os.path.abspath(__file__), "bt-levels", dev["Address"]],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return entry.get("levels", [])
+
+
+def rfcomm_channel(mac, uuid):
+    """Canal du service, demandé à l'appareil (SDP)."""
+    want = (b"\x35\x03\x19" + bytes.fromhex(uuid[4:8]) if uuid.endswith("-0000-1000-8000-00805f9b34fb")
+            else b"\x35\x11\x1c" + bytes.fromhex(uuid.replace("-", "")))
+    body = want + struct.pack(">H", 512) + b"\x35\x03\x09\x00\x04" + b"\x00"
+    with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP) as s:
+        s.settimeout(6)
+        s.connect((mac, 1))
+        s.send(struct.pack(">BHH", 6, 1, len(body)) + body)
+        reply = s.recv(2048)
+    at = reply.find(b"\x19\x00\x03\x08")  # protocole RFCOMM, puis numéro de canal
+    if at < 0:
+        raise OSError("service absent")
+    return reply[at + 4]
+
+
+def read_levels(mac, uuid):
+    with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM) as s:
+        s.settimeout(6)
+        s.connect((mac, rfcomm_channel(mac, uuid)))
+        # FF 04, drapeaux, longueur, fabricant 001D, commande 1A01, batteries 1 et 2
+        s.send(bytes.fromhex("ff040002001d1a010102"))
+        data, end = b"", time.time() + 6
+        while time.time() < end:
+            data += s.recv(256)
+            at = data.find(bytes.fromhex("001d1b01"))
+            if at >= 0 and len(data) >= at + 8:
+                got = dict(zip(data[at + 4:at + 8:2], data[at + 5:at + 8:2]))
+                return [got[1], got[2]] if {1, 2} <= got.keys() and max(got.values()) <= 100 else []
+    return []
+
+
+def bt_levels(mac):
+    dev = next((d for d in raw_devices() if d.get("Address") == mac), {})
+    uuid, levels = gaia_uuid(dev), []
+    if uuid and dev.get("Connected"):
+        try:
+            levels = read_levels(mac, uuid)
+        except OSError:
+            pass  # hors de portée, ou liaison prise par l'appli du téléphone
+    save_levels(mac, {"levels": levels, "name": dev.get("Alias", ""),
+                      "next": time.time() + LEVELS_PERIOD})
+
+
+def bt_objects():
+    reply = run_json("busctl", "--json=short", "call", "org.bluez", "/",
+                     "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
+    return (reply["data"][0] if reply else {}).values()
+
+
+def raw_devices():
+    return [{k: v["data"] for k, v in o["org.bluez.Device1"].items()}
+            for o in bt_objects() if "org.bluez.Device1" in o]
 
 
 def bt_power():
@@ -188,75 +290,180 @@ def audio():
 
 
 # ---- Codecs Bluetooth ----
-LDAC_CONF = os.path.expanduser("~/.config/wireplumber/wireplumber.conf.d/60-ldac-quality.conf")
-LDAC_LEVELS = {"auto": -1, "hq": 0, "sq": 1, "mq": 2}  # valeurs de libldac
+WP_CONF = os.path.expanduser("~/.config/wireplumber/wireplumber.conf.d/60-bluetooth-quality.conf")
+PW_CONF = os.path.expanduser("~/.config/pipewire/pipewire.conf.d/60-bluetooth-rate.conf")
+# Début du nom de codec -> (clé, propriété WirePlumber, défaut, [(valeur, libellé, explication)], unité)
+# LHDC : le plugin n'adapte pas le débit, son mode « auto » est un 400 fixe (mesuré) ; on ne le propose donc pas.
+BITRATES = {
+    "LHDC": ("lhdc", "bluez5.a2dp.lhdc.quality", "400k",
+             [("400k", "400", "Le plus stable"), ("500k", "500", "Un peu plus fin, encore stable"),
+              ("900k", "900", "Haute qualité, demande un très bon signal"),
+              ("1000k", "1000", "Qualité maximale, coupe au moindre obstacle")], "kbit/s"),
+    "LDAC": ("ldac", "bluez5.a2dp.ldac.quality", "auto",
+             [("auto", "Auto", "Débit adapté au signal"), ("mq", "330", "Le plus stable"),
+              ("sq", "660", "Équilibré"), ("hq", "990", "Qualité maximale, demande un très bon signal")], "kbit/s"),
+    "AAC": ("aac", "bluez5.a2dp.aac.bitratemode", "5",
+            [("0", "Constant", "Débit fixe"), ("5", "Variable", "Débit selon la musique, qualité haute")], ""),
+}
+RATES = {"LHDC": [44100, 48000, 96000, 192000], "LDAC": [44100, 48000, 96000],
+         "AAC": [44100, 48000], "SBC": [44100, 48000]}
+LHDC_RATE_BITS = {0x20: 44100, 0x10: 48000, 0x04: 96000, 0x01: 192000}
 AUTOSWITCH = "bluetooth.autoswitch-to-headset-profile"
-CODEC_HINTS = [("LDAC", "Haute résolution"), ("APTX HD", "Haute qualité"),
+CODEC_HINTS = [("LHDC", "Haute résolution"), ("LDAC", "Haute résolution"), ("APTX HD", "Haute qualité"),
                ("APTX LL", "Faible latence"), ("APTX", "Bonne qualité"), ("AAC", "Bonne qualité"),
                ("OPUS", "Bonne qualité"), ("SBC-XQ", "SBC à débit élevé"),
                ("FASTSTREAM", "Faible latence"), ("SBC", "Standard"), ("LC3", "Bluetooth LE")]
 
 
 def headset():
-    """Codecs offerts par le casque connecté, déduits des profils de sa carte PipeWire."""
+    """Codecs, débits et fréquences du casque connecté, d'après sa carte PipeWire."""
     card = next((c for c in run_json("pactl", "-f", "json", "list", "cards") or []
                  if c["name"].startswith("bluez_card")), None)
     if not card:
-        return {"active": False, "card": "", "codec": "", "rate": "", "codecs": [],
-                "ldac": "auto", "autoswitch": True}
-    active, codecs = card.get("active_profile", ""), {}
-    for name, p in card.get("profiles", {}).items():
+        return {"active": False, "card": "", "codecs": [], "bitrates": [], "unit": "", "rates": [],
+                "autoswitch": True}
+    active, best = card.get("active_profile", ""), {}
+    profiles = sorted(card.get("profiles", {}).items(), key=lambda p: -p[1].get("priority", 0))
+    for name, p in profiles:
         m = re.search(r"codec ([^)]+)\)", p.get("description", ""))
         if not m or not p.get("available", True):
             continue
+        # Les variantes du mode appel tiennent en un seul choix : la meilleure, ou celle en cours
         call = name.startswith("headset")
-        codec = m[1].strip()
-        key = codec.upper().replace("_", "-")
-        hint = "Mode appel, avec micro" if call else next(
-            (h for k, h in CODEC_HINTS if key.startswith(k)), "")
-        # Le profil générique (« a2dp-sink ») double celui d'un codec précis
-        if (call, codec) not in codecs or name == active:
-            codecs[call, codec] = {"profile": name, "name": codec, "hint": hint, "call": call,
-                                   "active": name == active}
-    items = sorted(codecs.values(), key=lambda c: c["call"])
-    sink = next((x for x in raw_sinks() if x["name"].startswith("bluez")), {})
-    spec = re.search(r"(\d+)Hz", sink.get("sample_specification", ""))
-    return {"active": True, "card": card["name"],
-            "codec": next((c["name"] for c in items if c["active"]), ""),
-            "rate": f"{int(spec[1]) / 1000:g} kHz" if spec else "", "codecs": items,
-            "ldac": ldac_quality(), "autoswitch": autoswitch()}
+        label = "Appel" if call else m[1].strip()
+        if label not in best or name == active:
+            hint = "Avec le micro du casque, qualité réduite" if call else next(
+                (h for k, h in CODEC_HINTS if label.upper().replace("_", "-").startswith(k)), "")
+            best[label] = {"profile": name, "name": label, "hint": hint, "active": name == active}
+    codec = next((c["name"].upper() for c in best.values() if c["active"]), "")
+    return {"active": True, "card": card["name"], "codecs": list(best.values()),
+            "bitrates": bitrates(codec), "unit": next((v[4] for k, v in BITRATES.items()
+                                                       if codec.startswith(k)), ""),
+            "rates": rates(codec, card["name"]), "autoswitch": autoswitch()}
+
+
+def saved_quality():
+    try:
+        text = open(WP_CONF).read()
+    except OSError:
+        text = ""
+    values = {}
+    for key, prop, default, _, _ in BITRATES.values():
+        m = re.search(re.escape(prop) + r' = "(\w+)"', text)
+        values[key] = m[1] if m else default
+    m = re.search(r"bluez5\.default\.rate = (\d+)", text)
+    values["rate"] = int(m[1]) if m else 48000
+    return values
+
+
+def bitrates(codec):
+    for prefix, (key, _, _, options, _) in BITRATES.items():
+        if codec.startswith(prefix):
+            now = saved_quality()[key]
+            return [{"value": v, "label": l, "hint": h, "active": v == now} for v, l, h in options]
+    return []
+
+
+def rates(codec, card):
+    known = next((r for k, r in RATES.items() if codec.startswith(k)), [])
+    if codec.startswith("LHDC"):
+        # Fréquences réellement annoncées par le casque (LHDC v5 : fabricant 053A, codec 4C35)
+        for o in bt_objects():
+            caps = o.get("org.bluez.MediaEndpoint1", {}).get("Capabilities", {}).get("data", [])
+            if caps[:6] == [0x3A, 0x05, 0, 0, 0x35, 0x4C] and len(caps) > 6:
+                known = [r for bit, r in LHDC_RATE_BITS.items() if caps[6] & bit]
+    mac = card.split(".", 1)[1]
+    spec = next((s.get("sample_specification", "") for s in raw_sinks() if mac in s["name"]), "")
+    return [{"value": r, "label": f"{r / 1000:g}".replace(".", ","), "active": f" {r}Hz" in spec}
+            for r in known]
+
+
+def save_quality(**changes):
+    v = {**saved_quality(), **changes}
+    props = "\n".join(f'        {prop} = "{v[key]}"' for key, prop, *_ in BITRATES.values())
+    os.makedirs(os.path.dirname(WP_CONF), exist_ok=True)
+    with open(WP_CONF, "w") as f:
+        f.write(f"""# Écrit par control-center (panneau eww, Mod+A)
+monitor.bluez.properties = {{
+  bluez5.default.rate = {v["rate"]}
+}}
+monitor.bluez.rules = [
+  {{
+    matches = [ {{ device.name = "~bluez_card.*" }} ]
+    actions = {{
+      update-props = {{
+{props}
+      }}
+    }}
+  }}
+]
+""")
+
+
+def allow_rate(rate):
+    """Laisse le graphe suivre cette fréquence, sinon tout serait converti depuis 48 kHz."""
+    allowed = " ".join(map(str, sorted({48000, rate})))
+    os.makedirs(os.path.dirname(PW_CONF), exist_ok=True)
+    with open(PW_CONF, "w") as f:
+        f.write(f"# Écrit par control-center\ncontext.properties = {{ default.clock.allowed-rates = [ {allowed} ] }}\n")
+    run("pw-metadata", "-n", "settings", "0", "clock.allowed-rates", f"[ {allowed} ]")
+
+
+def bt_card(mac):
+    key = mac.replace(":", "_")
+    return next((c for c in run_json("pactl", "-f", "json", "list", "cards") or [] if key in c["name"]), None)
+
+
+def reload_bluetooth_audio():
+    """WirePlumber ne lit ces réglages qu'au démarrage : on le relance, casque déconnecté.
+
+    Relancé casque connecté, il ne retrouve que le mode appel (mono 16 kHz)."""
+    dev = next((d for d in bluetooth()["devices"] if d["audio"] and d["connected"]), None)
+    if not dev:
+        run("systemctl", "--user", "restart", "wireplumber", timeout=20)
+        return
+    mac = dev["mac"]
+    profile, level = (bt_card(mac) or {}).get("active_profile", ""), volume("@DEFAULT_SINK@")
+    was_default = mac.replace(":", "_") in run("pactl", "get-default-sink")[1]
+    eww_set("bt_busy", mac)
+    try:
+        run("bluetoothctl", "disconnect", mac, timeout=15)
+        run("systemctl", "--user", "restart", "wireplumber", timeout=20)
+        for _ in range(3):
+            time.sleep(1.5)
+            run("bluetoothctl", "connect", mac, timeout=20)
+            for _ in range(12):
+                if "a2dp-sink" in ((bt_card(mac) or {}).get("profiles") or {}):
+                    if profile.startswith("a2dp"):
+                        run("pactl", "set-card-profile", bt_card(mac)["name"], profile)
+                    if was_default:
+                        use_bt_sink(mac)
+                        run("wpctl", "set-volume", "@DEFAULT_SINK@", f"{level['vol']}%")
+                    return
+                time.sleep(0.5)
+            run("bluetoothctl", "disconnect", mac, timeout=15)
+        notify("Casque non revenu", f"{dev['name']} : reconnecte-le depuis le panneau")
+    finally:
+        eww_set("bt_busy", "")
+
+
+def set_bitrate(value):
+    codec = next((c["name"].upper() for c in headset()["codecs"] if c["active"]), "")
+    for prefix, (key, _, _, options, _) in BITRATES.items():
+        if codec.startswith(prefix) and value in [o[0] for o in options]:
+            save_quality(**{key: value})
+            reload_bluetooth_audio()
+
+
+def set_rate(value):
+    if value.isdigit() and int(value) in RATES["LHDC"]:
+        save_quality(rate=int(value))
+        allow_rate(int(value))
+        reload_bluetooth_audio()
 
 
 def autoswitch():
     return "Value: false" not in run("wpctl", "settings", AUTOSWITCH)[1]
-
-
-def ldac_quality():
-    try:
-        m = re.search(r'ldac\.quality = "(\w+)"', open(LDAC_CONF).read())
-        return m[1] if m else "auto"
-    except OSError:
-        return "auto"
-
-
-def set_ldac(level):
-    # Fichier : gardé pour les prochaines sessions. pw-cli : appliqué tout de suite.
-    with open(LDAC_CONF, "w") as f:
-        f.write(f"""# Écrit par control-center (panneau eww, Mod+A)
-monitor.bluez.rules = [
-  {{
-    matches = [ {{ device.name = "~bluez_card.*" }} ]
-    actions = {{ update-props = {{ bluez5.a2dp.ldac.quality = "{level}" }} }}
-  }}
-]
-""")
-    for o in run_json("pw-dump") or []:
-        props = (o.get("info") or {}).get("props") or {}
-        if (o.get("type", "").endswith(":Node") and props.get("media.class") == "Audio/Sink"
-                and props.get("node.name", "").startswith("bluez_output")):
-            if not run("pw-cli", "set-param", str(o["id"]), "Props",
-                       f"{{ quality: {LDAC_LEVELS[level]} }}")[0]:
-                notify("Qualité LDAC", "Sera appliquée à la prochaine session")
 
 
 # ---- Système ----
@@ -520,9 +727,7 @@ def main():
         globals()[cmd]()
         return
     if cmd not in ("bt-power", "bt-device", "bt-headset", "bt-scan", "profile", "sink",
-                   "mute", "mic", "dnd", "run", "codec", "ldac", "autoswitch"):
-        sys.exit(__doc__)
-    if cmd == "ldac" and arg not in LDAC_LEVELS:
+                   "mute", "mic", "dnd", "run", "codec", "bitrate", "rate", "bt-levels", "autoswitch"):
         sys.exit(__doc__)
     detach()
     if cmd == "run":
@@ -554,8 +759,12 @@ def main():
         if not run("pactl", "set-card-profile", arg, args[2] if len(args) > 2 else "")[0]:
             notify("Codec refusé", "Le casque n'a pas accepté ce codec")
         time.sleep(1.5)  # la sortie audio est recréée
-    elif cmd == "ldac":
-        set_ldac(arg)
+    elif cmd == "bitrate":
+        set_bitrate(arg)
+    elif cmd == "rate":
+        set_rate(arg)
+    elif cmd == "bt-levels":
+        bt_levels(arg)
     elif cmd == "autoswitch":
         run("wpctl", "settings", "--save", AUTOSWITCH, "false" if autoswitch() else "true")
     elif cmd == "mute":

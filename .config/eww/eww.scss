@@ -45,9 +45,10 @@ $rest: rgba($ink, 0.45);
 
 .title { font-family: $sans; font-size: 12px; color: $quiet; margin-bottom: 14px; }
 .small { font-family: $sans; font-size: 13px; color: $quiet; }
+.small.unit { color: rgba($ink, 0.38); }
 .small.bright, .key { color: $ink; }
 .key { font-family: $sans; font-size: 13px; }
-.clock-time { font-family: $serif; font-weight: 300; font-size: 104px; color: $ink; margin: -22px 0 -10px -5px; }
+.clock-time { font-family: $serif; font-weight: 300; font-size: 104px; color: $ink; margin: -22px 0 6px -5px; }
 .figure { font-family: $serif; font-weight: 300; font-size: 30px; color: $ink; }
 .figure.alert { color: $ember; }
 .after { margin-top: 14px; }
