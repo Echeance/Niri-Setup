@@ -30,6 +30,7 @@ PKGS_REPO=(
     kitty fish starship fastfetch eza bat fzf fd ripgrep btop duf trash-cli tealdeer neovim
     ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols
     gtk4 gtk4-layer-shell python-gobject python-opengl python-pillow upower
+    bluez bluez-utils blueman power-profiles-daemon pavucontrol hyprpicker libpulse inter-font ttf-cormorant
 )
 PKGS_AUR=(
     eww awww linux-wallpaperengine-git bibata-cursor-theme-bin
@@ -130,7 +131,7 @@ if (( ! DRY_RUN )); then
 fi
 ok "chemins de niri adaptés à $HOME"
 
-run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto,nocta-eye,ares-wallpaper,ares-theme,battery-status}
+run chmod +x "$HOME"/.local/bin/{appdrawer,bgselector,colorwaybar,overviewlistener,powermenu,volumeosd,we-select,we-start,we-watch,wallpaper-output,display-auto,nocta-eye,ares-wallpaper,ares-theme,battery-status,control-center}
 ok "scripts rendus exécutables"
 
 # kitty : garder le kitty.conf existant, y ajouter la palette Braise
@@ -175,6 +176,10 @@ if command -v systemctl >/dev/null; then
     for s in overviewlistener.service swww.service; do
         run systemctl --user enable "$s" >/dev/null 2>&1 && ok "$s activé" || warn "$s non activé"
     done
+    for s in bluetooth.service power-profiles-daemon.service; do
+        systemctl is-enabled "$s" >/dev/null 2>&1 && continue
+        run sudo systemctl enable --now "$s" && ok "$s activé" || warn "$s non activé"
+    done
 fi
 
 # Appliquer tout de suite dans la session niri en cours : fond d'écran et widgets eww
@@ -189,6 +194,7 @@ if pgrep -x niri >/dev/null && (( ! DRY_RUN )); then
     ok "fond d'écran relancé"
     if command -v eww >/dev/null && eww ping >/dev/null 2>&1; then
         eww reload >/dev/null 2>&1 && ok "widgets eww rechargés" || warn "eww reload a échoué"
+        eww open desk >/dev/null 2>&1 || true
     fi
 fi
 

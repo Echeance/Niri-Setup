@@ -40,3 +40,13 @@ max-visible=1
 invisible=1
 
 
+
+# Mode Silence (panneau eww, Mod+A) : tout masquer sauf l'affichage du volume
+[mode=do-not-disturb]
+invisible=1
+
+[mode=do-not-disturb app-name=volume]
+invisible=0
+
+[mode=do-not-disturb app-name=muted]
+invisible=0

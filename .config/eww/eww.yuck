@@ -1,39 +1,225 @@
-;; ---- Batteries : détectées automatiquement (portable, souris, casque, manette… ; voir battery-status) ----
+;; Une planche, pas des boîtes : tout est typographique, posé sur le noir autour de l'œil.
+;; L'état se lit dans la lettre : actif = italique clair, inactif = romain en retrait. Un seul accent, la braise.
+;; Backend : ~/.local/bin/control-center (et battery-status).
+;; Ne jamais mettre :visible sur le conteneur direct d'un « for » : GTK rate alors le recalcul de hauteur.
+
 (defpoll batteries :interval "30s" :initial "[]"
   "$HOME/.local/bin/battery-status")
+;; Bureau caché et feuille fermée : le backend rend son dernier état sans rien relire
+(defpoll ctl :interval "3s"
+  :initial '{"bt":{"on":false,"scanning":false,"devices":[]},"audio":{"vol":0,"muted":false,"sinks":[],"mic_muted":false},"headset":{"active":false,"card":"","codec":"","rate":"","codecs":[],"ldac":"auto","autoswitch":true},"profile":"","media":{"active":false,"playing":false,"title":"","artist":""},"dnd":false,"sys":{"cpu":-1,"gpu":-1,"ram":0}}'
+  "$HOME/.local/bin/control-center state")
+(defpoll shortcuts :interval "60s" :initial '{"cats":[],"items":{},"columns":[]}'
+  "$HOME/.local/bin/control-center shortcuts")
+(defvar bt_busy "")               ; adresse de l'appareil en cours de connexion
+(defvar keys_cat "Applications")  ; catégorie affichée dans l'index du bureau
 
-;; ---- Clock : la lune ----
+;; ---- Horloge : en haut à gauche, pour laisser l'œil entier ----
+(defpoll today :interval "60s" :initial ""
+  "LC_TIME=fr_FR.UTF-8 date '+%A %-d %B'")
+
 (defwidget clock []
-  (overlay
-    (box :class "moon-halo")
-    (box :class "moon-core" :halign "center" :valign "center")
-    (box :orientation "v" :halign "center" :valign "center" :class "clock-content"
-      (label :class "clock-time" :text "${formattime(EWW_TIME, "%H:%M")}" :limit-width -1)
-      (label :class "clock-date" :text "${formattime(EWW_TIME, "%A %d %B")}" :limit-width -1))))
+  (box :orientation "v" :space-evenly false :halign "start" :valign "start"
+    (label :class "clock-time" :halign "start" :show-truncated false :text {formattime(EWW_TIME, "%H:%M")})
+    (label :class "small" :halign "start" :show-truncated false :text today)))
 
 (defwindow clock
   :monitor 0
   :namespace "eww-clock"
-  :geometry (geometry :width "480px" :height "480px" :anchor "center")
+  :geometry (geometry :x "64px" :y "28px" :width "300px" :height "130px" :anchor "top left")
   :stacking "bottom"
   :exclusive false
   :focusable false
   (clock))
 
-;; ---- Battery : discrète, capsule verre ----
+;; ---- Batteries : une ligne par appareil détecté ----
 (defwidget battery []
-  (box :class "battery-pill" :orientation "h" :space-evenly false :valign "start" :halign "end"
-       :visible {arraylength(batteries) > 0}
+  (box :orientation "v" :space-evenly false :valign "start" :halign "end"
     (for b in batteries
-      (box :class "battery-entry" :orientation "h" :space-evenly false :tooltip {b.name}
-        (label :class "battery-glyph ${b.pct < 20 ? "low" : "ok"}" :text {b.charging ? "ϟ" : "●"})
-        (label :class "battery-pct" :text "${b.pct}%")))))
+      (box :orientation "h" :space-evenly false :spacing 14 :halign "end"
+        (label :class "small" :valign "center" :show-truncated false
+               :text {b.charging ? "${b.name}, en charge" : b.name})
+        (label :class "figure ${b.pct < 20 ? "alert" : ""}" :show-truncated false :text {b.pct})))))
 
 (defwindow battery
   :monitor 0
   :namespace "eww-battery"
-  :geometry (geometry :x "24px" :y "24px" :width "40px" :height "40px" :anchor "top right")
+  :geometry (geometry :x "64px" :y "44px" :width "40px" :height "40px" :anchor "top right")
   :stacking "bottom"
   :exclusive false
   :focusable false
   (battery))
+
+;; ---- Vocabulaire ----
+;; Grand mot : un choix parmi une pile
+(defwidget word [text cmd ?on ?tip]
+  (button :class "word ${on == true ? "on" : ""}" :halign "start" :tooltip {tip ?: ""}
+          :onclick "$HOME/.local/bin/control-center ${cmd}" text))
+
+;; Petit mot : un choix sur une ligne, ou une action
+(defwidget term [text cmd ?on ?tip]
+  (button :class "term ${on == true ? "on" : ""}" :halign "start" :tooltip {tip ?: ""}
+          :onclick "$HOME/.local/bin/control-center ${cmd}" text))
+
+(defwidget column [title]
+  (box :orientation "v" :space-evenly false :valign "start" :hexpand true
+    (label :class "title" :halign "start" :text title)
+    (children)))
+
+;; ---- Bluetooth ----
+(defwidget bluetooth [full]
+  (column :title "Bluetooth"
+    (box :orientation "v" :space-evenly false
+      (box :orientation "v" :space-evenly false :spacing 10
+        (for d in {ctl.bt.on ? ctl.bt.devices : "[]"}
+          (button :class "device ${d.connected ? "on" : ""}" :halign "start" :active {bt_busy == ""}
+                  :onclick "$HOME/.local/bin/control-center bt-device ${d.mac}"
+            (box :orientation "v" :space-evenly false
+              (label :class "device-name" :halign "start" :limit-width 20 :text {d.name})
+              (box :orientation "h" :space-evenly false :spacing 14
+                (label :class "small" :text {bt_busy == d.mac ? "Un instant…" :
+                  d.connected ? (d.battery >= 0 ? "Connecté, ${d.battery} %" : "Connecté") :
+                  d.paired ? "Hors ligne" : "À portée"})
+                (label :class "small do" :visible {bt_busy != d.mac}
+                       :text {d.connected ? "Déconnecter" : d.paired ? "Connecter" : "Appairer"}))))))
+      (box :visible {!ctl.bt.on}   ; :visible est ignoré sur un widget maison, d'où la boîte
+        (button :class "device" :halign "start" :onclick "$HOME/.local/bin/control-center bt-power"
+          (box :orientation "v" :space-evenly false
+            (label :class "device-name" :halign "start" :text "Éteint")
+            (label :class "small do" :halign "start" :text "Allumer"))))
+      ;; Codecs et débit, dès qu'un casque est connecté
+      (box :orientation "v" :space-evenly false :spacing 5 :class "after" :visible {ctl.headset.active}
+        (box :orientation "h" :space-evenly false :spacing 16
+          (for c in {ctl.headset.codecs}
+            (term :text {c.name} :on {c.active} :tip {c.hint} :cmd "codec '${ctl.headset.card}' '${c.profile}'")))
+        (box :orientation "h" :space-evenly false :spacing 16 :visible {ctl.headset.codec == "LDAC"}
+          (term :text "Auto" :on {ctl.headset.ldac == "auto"} :cmd "ldac auto" :tip "Débit adapté au signal")
+          (term :text "990" :on {ctl.headset.ldac == "hq"} :cmd "ldac hq" :tip "990 kbit/s : meilleure qualité, peut couper si le signal est faible")
+          (term :text "660" :on {ctl.headset.ldac == "sq"} :cmd "ldac sq" :tip "660 kbit/s : équilibré")
+          (term :text "330" :on {ctl.headset.ldac == "mq"} :cmd "ldac mq" :tip "330 kbit/s : le plus stable")
+          (label :class "small" :text {ctl.headset.rate}))
+        (box :visible full
+          (term :cmd "autoswitch" :on {!ctl.headset.autoswitch}
+                :tip "Empêche les applis de basculer le casque en mode appel, de qualité bien moindre"
+                :text {ctl.headset.autoswitch ? "Mode appel autorisé" : "Mode appel bloqué"})))
+      (box :orientation "h" :space-evenly false :spacing 16 :class "after" :visible {full && ctl.bt.on}
+        (term :text {ctl.bt.scanning ? "Recherche…" : "Rechercher"} :cmd "bt-scan" :on {ctl.bt.scanning})
+        (term :text "Réglages" :cmd "run bluetooth")
+        (term :text "Éteindre" :cmd "bt-power")))))
+
+;; ---- Puissance ----
+(defwidget power []
+  (column :title "Puissance"
+    (box :orientation "v" :space-evenly false
+      (word :text "Économie" :on {ctl.profile == "power-saver"} :cmd "profile power-saver")
+      (word :text "Équilibre" :on {ctl.profile == "balanced"} :cmd "profile balanced")
+      (word :text "Performance" :on {ctl.profile == "performance"} :cmd "profile performance")
+      (box :orientation "h" :space-evenly false :spacing 18 :class "after"
+        (label :class "small" :visible {ctl.sys.cpu >= 0} :text "CPU ${ctl.sys.cpu}°")
+        (label :class "small" :visible {ctl.sys.gpu >= 0} :text "GPU ${ctl.sys.gpu}°")
+        (label :class "small" :text "RAM ${ctl.sys.ram} %")))))
+
+;; ---- Son : le volume est un cadran gradué, l'aiguille se tire ----
+(defwidget sound [full]
+  (column :title "Son"
+    (box :orientation "v" :space-evenly false
+      (button :class "volume-figure ${ctl.audio.muted ? "muted" : ""}" :halign "start"
+              :tooltip {ctl.audio.muted ? "Rétablir le son" : "Couper le son"}
+              :onclick "$HOME/.local/bin/control-center mute" {ctl.audio.vol})
+      (scale :class "dial ${ctl.audio.muted ? "muted" : ""}" :min 0 :max 101 :value {ctl.audio.vol}
+             :onchange "wpctl set-volume @DEFAULT_SINK@ {}%")
+      (box :orientation "h" :space-evenly false :spacing 16 :class "after"
+        (for s in {ctl.audio.sinks}
+          (term :text {s.label} :on {s.active} :cmd "sink '${s.name}'")))
+      (box :orientation "h" :space-evenly false :spacing 16 :class "after" :visible full
+        (term :text {ctl.audio.mic_muted ? "Micro coupé" : "Couper le micro"} :on {ctl.audio.mic_muted} :cmd "mic")
+        (term :text "Mixeur" :cmd "run audio"))
+      (box :orientation "h" :space-evenly false :spacing 16 :class "after" :visible {ctl.media.active}
+        (label :class "small bright" :limit-width 24 :tooltip {ctl.media.artist} :text {ctl.media.title})
+        (button :class "term" :onclick "playerctl play-pause" {ctl.media.playing ? "Pause" : "Lecture"})
+        (button :class "term" :onclick "playerctl next" "Suivant")))))
+
+;; ---- Index des raccourcis : catégories à gauche, liste défilante à droite ----
+(defwidget entry [s]
+  (box :orientation "h" :space-evenly false :tooltip {s.keys}
+    (label :class "key" :width 150 :xalign 0 :show-truncated false :text {s.key})
+    (label :class "small" :halign "start" :show-truncated false :text {s.desc})))
+
+(defwidget index []
+  (box :orientation "v" :space-evenly false :valign "start"
+    (label :class "title" :halign "start" :text "Raccourcis")
+    (box :orientation "h" :space-evenly false
+      (box :orientation "v" :space-evenly false :width 170
+        (for c in {shortcuts.cats}
+          (button :class "word minor ${c == keys_cat ? "on" : ""}" :halign "start"
+                  :onclick "${EWW_CMD} update keys_cat='${c}'" c)))
+      (scroll :class "list" :vscroll true :hscroll false :width 430 :height 216
+        (box :orientation "v" :space-evenly false :spacing 8 :valign "start"
+          (for s in {shortcuts.items[keys_cat] ?: "[]"}
+            (entry :s s)))))))
+
+;; ---- Le bureau : sous les fenêtres mais cliquable (donc pas de place-within-backdrop dans niri) ----
+(defwindow desk
+  :monitor 0
+  :namespace "eww-desk"
+  :geometry (geometry :width "100%" :height "300px" :anchor "bottom center")
+  :stacking "bottom"
+  :exclusive false
+  :focusable false
+  (box :class "plate" :orientation "h" :space-evenly false :spacing 56
+    (index)
+    (box :orientation "h" :hexpand true :spacing 48
+      (bluetooth :full false)
+      (power)
+      (sound :full false))))
+
+;; ---- La feuille (Mod+A) : la même planche remonte par-dessus les fenêtres, avec les actions ----
+(defwindow control-scrim
+  :monitor 0
+  :namespace "eww-control-scrim"
+  :geometry (geometry :width "100%" :height "100%" :anchor "center")
+  :stacking "overlay"
+  :exclusive false
+  :focusable false
+  (eventbox :class "dusk" :onclick "$HOME/.local/bin/control-center close"
+            :onrightclick "$HOME/.local/bin/control-center close"
+    (box :hexpand true :vexpand true)))
+
+(defwindow control
+  :monitor 0
+  :namespace "eww-control"
+  :geometry (geometry :width "100%" :height "340px" :anchor "bottom center")
+  :stacking "overlay"
+  :exclusive false
+  :focusable false
+  (box :class "plate" :orientation "h" :spacing 48
+    (column :title "Actions"
+      (box :orientation "v" :space-evenly false :class "actions"
+        (word :text "Capture" :cmd "run screenshot")
+        (word :text "Pipette" :cmd "run picker" :tip "Copier une couleur de l'écran")
+        (word :text "Silence" :cmd "dnd" :on {ctl.dnd} :tip "Masquer les notifications")
+        (word :text "Verrouiller" :cmd "run lock")
+        (word :text "Éteindre" :cmd "run power")))
+    (bluetooth :full true)
+    (power)
+    (sound :full true)))
+
+;; ---- L'affiche (Mod+F1) : tous les raccourcis d'un coup d'œil ; un clic la ferme ----
+(defwindow keys
+  :monitor 0
+  :namespace "eww-keys"
+  :geometry (geometry :width "100%" :height "100%" :anchor "center")
+  :stacking "overlay"
+  :exclusive false
+  :focusable false
+  (eventbox :class "night" :onclick "$HOME/.local/bin/control-center close"
+            :onrightclick "$HOME/.local/bin/control-center close"
+    (scroll :class "list" :vscroll true :hscroll false :hexpand true :vexpand true
+      (box :class "poster" :orientation "h" :spacing 40 :valign "center"
+        (for col in {shortcuts.columns}
+          (box :orientation "v" :space-evenly false :spacing 40 :valign "start"
+            (for c in col
+              (box :orientation "v" :space-evenly false :spacing 8
+                (label :class "chapter" :halign "start" :text c)
+                (for s in {shortcuts.items[c]}
+                  (entry :s s))))))))))

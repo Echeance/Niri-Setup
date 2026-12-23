@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Backend du panneau eww « control » (Mod+A) : Bluetooth, son, profils d'énergie, notifications.
+
+  control-center toggle | close          ouvre / ferme le panneau
+  control-center keys                    ouvre / ferme la liste des raccourcis (Mod+F1)
+  control-center shortcuts               raccourcis niri en JSON (lu par eww)
+  control-center state                   état complet en JSON (lu par eww)
+  control-center bt-power                allume / éteint le Bluetooth
+  control-center bt-device MAC           connecte, déconnecte ou appaire selon l'état
+  control-center bt-headset              idem pour le premier casque appairé (Mod+Shift+A)
+  control-center bt-scan                 cherche de nouveaux appareils pendant 20 s
+  control-center profile NOM             power-saver | balanced | performance
+  control-center sink NOM                change la sortie audio
+  control-center mute | mic | dnd        bascules
+  control-center codec CARTE PROFIL      change le codec du casque connecté
+  control-center ldac auto|hq|sq|mq      qualité LDAC
+  control-center autoswitch              autorise ou non le passage en mode appel (micro du casque)
+  control-center run screenshot|picker|lock|power|bluetooth|audio
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+CACHE = os.path.join(RUNTIME, "control-center.v3.json")
+PREV_SINK = os.path.join(RUNTIME, "control-center.sink")
+EWW = ["eww"] + (["-c", os.environ["CC_EWW_CONFIG"]] if os.environ.get("CC_EWW_CONFIG") else [])
+ENV = {**os.environ, "LC_ALL": "C.UTF-8"}
+
+
+def run(*cmd, timeout=5):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=ENV)
+        return p.returncode == 0, p.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ""
+
+
+def run_json(*cmd):
+    try:
+        return json.loads(run(*cmd)[1])
+    except ValueError:
+        return None
+
+
+def notify(title, body=""):
+    run("notify-send", "-a", "control-center", title, body)
+
+
+def detach():
+    """Rend la main à eww (qui coupe les commandes longues) et continue en arrière-plan."""
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+
+
+# ---- Bluetooth ----
+def bluetooth():
+    reply = run_json("busctl", "--json=short", "call", "org.bluez", "/",
+                     "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
+    adapter, devices = None, []
+    for ifaces in (reply["data"][0] if reply else {}).values():
+        def props(name):
+            return {k: v["data"] for k, v in ifaces.get(name, {}).items()}
+        if "org.bluez.Adapter1" in ifaces and adapter is None:
+            adapter = props("org.bluez.Adapter1")
+        d = props("org.bluez.Device1")
+        # Hors appareils appairés : seulement ceux à portée qui annoncent un vrai nom
+        if not d or not (d.get("Paired") or (d.get("Name") and "RSSI" in d)):
+            continue
+        kind = d.get("Icon", "")
+        devices.append({"mac": d["Address"], "name": d.get("Alias") or d["Address"],
+                        "audio": kind.startswith("audio"),
+                        "paired": bool(d.get("Paired")), "connected": bool(d.get("Connected")),
+                        "battery": props("org.bluez.Battery1").get("Percentage", -1)})
+    devices.sort(key=lambda d: (not d["connected"], not d["paired"], d["name"].lower()))
+    adapter = adapter or {}
+    return {"on": bool(adapter.get("Powered")), "scanning": bool(adapter.get("Discovering")),
+            "devices": devices[:8]}
+
+
+def bt_power():
+    if bluetooth()["on"]:
+        run("bluetoothctl", "power", "off")
+    else:
+        run("rfkill", "unblock", "bluetooth")
+        time.sleep(0.5)
+        run("bluetoothctl", "power", "on")
+
+
+def bt_device(dev):
+    mac, name = dev["mac"], dev["name"]
+    eww_set("bt_busy", mac)
+    try:
+        if dev["connected"]:
+            ok, _ = run("bluetoothctl", "disconnect", mac, timeout=15)
+            if not ok:
+                notify("Déconnexion impossible", name)
+            elif dev["audio"]:
+                restore_sink()
+            return
+        if not dev["paired"]:
+            if not run("bluetoothctl", "pair", mac, timeout=40)[0]:
+                notify("Appairage impossible", f"{name} : est-il en mode appairage ?")
+                return
+            run("bluetoothctl", "trust", mac)
+        if not run("bluetoothctl", "connect", mac, timeout=30)[0]:
+            notify("Connexion impossible", f"{name} : est-il allumé et à portée ?")
+            return
+        if dev["audio"]:
+            use_bt_sink(mac)
+        notify("Connecté", name)
+    finally:
+        eww_set("bt_busy", "")
+
+
+def find_device(mac=None):
+    return next((d for d in bluetooth()["devices"]
+                 if (d["mac"] == mac if mac else d["audio"] and d["paired"])), None)
+
+
+# ---- Son ----
+def raw_sinks():
+    return [s for s in run_json("pactl", "-f", "json", "list", "sinks") or []
+            if not s["name"].startswith("easyeffects")]
+
+
+def use_bt_sink(mac):
+    """Bascule le son sur le casque, en retenant la sortie précédente."""
+    key = mac.replace(":", "_")
+    for _ in range(20):
+        name = next((s["name"] for s in raw_sinks()
+                     if key in s["name"].replace(":", "_")), None)
+        if name:
+            current = run("pactl", "get-default-sink")[1]
+            if current and not current.startswith("bluez"):
+                with open(PREV_SINK, "w") as f:
+                    f.write(current)
+            run("pactl", "set-default-sink", name)
+            return
+        time.sleep(0.5)
+
+
+def restore_sink():
+    try:
+        with open(PREV_SINK) as f:
+            name = f.read().strip()
+        os.remove(PREV_SINK)
+    except OSError:
+        return
+    if any(s["name"] == name for s in raw_sinks()):
+        run("pactl", "set-default-sink", name)
+
+
+def sink_label(s):
+    n = s["name"]
+    if "hdmi" in n:
+        return "Écran"
+    if "iec958" in n and "pci" in n:
+        return "Sortie optique"
+    if "analog" in n and "pci" in n:
+        return "Prise jack"
+    return s.get("description") or n
+
+
+def volume(target):
+    parts = run("wpctl", "get-volume", target)[1].split()
+    try:
+        return {"vol": round(float(parts[1]) * 100), "muted": "[MUTED]" in parts}
+    except (IndexError, ValueError):
+        return {"vol": 0, "muted": False}
+
+
+def audio():
+    default = run("pactl", "get-default-sink")[1]
+    return {**volume("@DEFAULT_SINK@"),
+            "sinks": [{"name": s["name"], "label": sink_label(s), "active": s["name"] == default}
+                      for s in raw_sinks()],
+            "mic_muted": volume("@DEFAULT_SOURCE@")["muted"]}
+
+
+# ---- Codecs Bluetooth ----
+LDAC_CONF = os.path.expanduser("~/.config/wireplumber/wireplumber.conf.d/60-ldac-quality.conf")
+LDAC_LEVELS = {"auto": -1, "hq": 0, "sq": 1, "mq": 2}  # valeurs de libldac
+AUTOSWITCH = "bluetooth.autoswitch-to-headset-profile"
+CODEC_HINTS = [("LDAC", "Haute résolution"), ("APTX HD", "Haute qualité"),
+               ("APTX LL", "Faible latence"), ("APTX", "Bonne qualité"), ("AAC", "Bonne qualité"),
+               ("OPUS", "Bonne qualité"), ("SBC-XQ", "SBC à débit élevé"),
+               ("FASTSTREAM", "Faible latence"), ("SBC", "Standard"), ("LC3", "Bluetooth LE")]
+
+
+def headset():
+    """Codecs offerts par le casque connecté, déduits des profils de sa carte PipeWire."""
+    card = next((c for c in run_json("pactl", "-f", "json", "list", "cards") or []
+                 if c["name"].startswith("bluez_card")), None)
+    if not card:
+        return {"active": False, "card": "", "codec": "", "rate": "", "codecs": [],
+                "ldac": "auto", "autoswitch": True}
+    active, codecs = card.get("active_profile", ""), {}
+    for name, p in card.get("profiles", {}).items():
+        m = re.search(r"codec ([^)]+)\)", p.get("description", ""))
+        if not m or not p.get("available", True):
+            continue
+        call = name.startswith("headset")
+        codec = m[1].strip()
+        key = codec.upper().replace("_", "-")
+        hint = "Mode appel, avec micro" if call else next(
+            (h for k, h in CODEC_HINTS if key.startswith(k)), "")
+        # Le profil générique (« a2dp-sink ») double celui d'un codec précis
+        if (call, codec) not in codecs or name == active:
+            codecs[call, codec] = {"profile": name, "name": codec, "hint": hint, "call": call,
+                                   "active": name == active}
+    items = sorted(codecs.values(), key=lambda c: c["call"])
+    sink = next((x for x in raw_sinks() if x["name"].startswith("bluez")), {})
+    spec = re.search(r"(\d+)Hz", sink.get("sample_specification", ""))
+    return {"active": True, "card": card["name"],
+            "codec": next((c["name"] for c in items if c["active"]), ""),
+            "rate": f"{int(spec[1]) / 1000:g} kHz" if spec else "", "codecs": items,
+            "ldac": ldac_quality(), "autoswitch": autoswitch()}
+
+
+def autoswitch():
+    return "Value: false" not in run("wpctl", "settings", AUTOSWITCH)[1]
+
+
+def ldac_quality():
+    try:
+        m = re.search(r'ldac\.quality = "(\w+)"', open(LDAC_CONF).read())
+        return m[1] if m else "auto"
+    except OSError:
+        return "auto"
+
+
+def set_ldac(level):
+    # Fichier : gardé pour les prochaines sessions. pw-cli : appliqué tout de suite.
+    with open(LDAC_CONF, "w") as f:
+        f.write(f"""# Écrit par control-center (panneau eww, Mod+A)
+monitor.bluez.rules = [
+  {{
+    matches = [ {{ device.name = "~bluez_card.*" }} ]
+    actions = {{ update-props = {{ bluez5.a2dp.ldac.quality = "{level}" }} }}
+  }}
+]
+""")
+    for o in run_json("pw-dump") or []:
+        props = (o.get("info") or {}).get("props") or {}
+        if (o.get("type", "").endswith(":Node") and props.get("media.class") == "Audio/Sink"
+                and props.get("node.name", "").startswith("bluez_output")):
+            if not run("pw-cli", "set-param", str(o["id"]), "Props",
+                       f"{{ quality: {LDAC_LEVELS[level]} }}")[0]:
+                notify("Qualité LDAC", "Sera appliquée à la prochaine session")
+
+
+# ---- Système ----
+PPD = ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles",
+       "ActiveProfile")
+
+
+def profile():
+    return (run_json("busctl", "--json=short", "get-property", *PPD) or {}).get("data", "")
+
+
+def hwmon_temp(*chips):
+    """Température du premier capteur connu, -1 si aucun (le widget masque alors la valeur)."""
+    for f in glob.glob("/sys/class/hwmon/hwmon*/name"):
+        try:
+            if open(f).read().strip() in chips:
+                return round(int(open(os.path.join(os.path.dirname(f), "temp1_input")).read()) / 1000)
+        except (OSError, ValueError):
+            pass
+    return -1
+
+
+def gpu_temp():
+    temp = hwmon_temp("amdgpu", "nouveau", "xe", "i915")
+    if temp < 0 and shutil.which("nvidia-smi"):
+        out = run("nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader")[1]
+        temp = int(out.split()[0]) if out[:1].isdigit() else -1
+    return temp
+
+
+def ram():
+    m = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+    return round(100 * (1 - m["MemAvailable"] / m["MemTotal"]))
+
+
+def media():
+    ok, out = run("playerctl", "metadata", "--format", "{{status}}\t{{title}}\t{{artist}}")
+    status, title, artist = (out.split("\t") + ["", "", ""])[:3] if ok else ("", "", "")
+    return {"active": bool(title), "playing": status == "Playing", "title": title, "artist": artist}
+
+
+def state():
+    return {"bt": bluetooth(), "audio": audio(), "headset": headset(), "profile": profile(), "media": media(),
+            "dnd": "do-not-disturb" in run("makoctl", "mode")[1].split(),
+            "sys": {"cpu": hwmon_temp("k10temp", "zenpower", "coretemp"), "gpu": gpu_temp(), "ram": ram()}}
+
+
+# ---- Raccourcis niri ----
+NIRI_CONF = os.path.expanduser("~/.config/niri/config.kdl")
+KEY_NAMES = {"Mod": "Super", "Left": "←", "Right": "→", "Up": "↑", "Down": "↓", "Slash": "/",
+             "Comma": ",", "Period": ".", "Minus": "-", "Equal": "=", "BracketLeft": "[",
+             "BracketRight": "]", "Page_Down": "PgSuiv", "Page_Up": "PgPréc", "Home": "Début",
+             "End": "Fin", "Escape": "Échap", "Delete": "Suppr", "Print": "Impr",
+             "WheelScrollDown": "Molette ↓", "WheelScrollUp": "Molette ↑",
+             "WheelScrollLeft": "Molette ←", "WheelScrollRight": "Molette →",
+             "XF86AudioRaiseVolume": "Volume +", "XF86AudioLowerVolume": "Volume -",
+             "XF86AudioMute": "Muet", "XF86AudioMicMute": "Micro muet", "XF86AudioPlay": "Lecture",
+             "XF86AudioStop": "Stop", "XF86AudioPrev": "Précédent", "XF86AudioNext": "Suivant",
+             "XF86MonBrightnessUp": "Luminosité +", "XF86MonBrightnessDown": "Luminosité -"}
+# Colonnes de l'affiche (Mod+F1)
+POSTER = [["Applications", "Système"], ["Fenêtres", "Taille"], ["Déplacer", "Bureaux"],
+          ["Écrans", "Son et média"]]
+CATEGORIES = ["Applications", "Fenêtres", "Déplacer", "Taille", "Bureaux", "Écrans",
+              "Son et média", "Système"]
+# Début de commande -> (catégorie, description)
+SPAWNS = [("kitty", "Applications", "Terminal"), ("appdrawer", "Applications", "Lancer une application"),
+          ("we-select", "Applications", "Choisir le fond d'écran"),
+          ("ares-theme menu", "Applications", "Choisir la palette de couleurs"),
+          ("control-center toggle", "Applications", "Panneau de contrôle"),
+          ("control-center keys", "Applications", "Afficher les raccourcis"),
+          ("control-center bt-headset", "Applications", "Connecter / déconnecter le casque"),
+          ("powermenu", "Système", "Menu d'extinction"), ("swaylock", "Système", "Verrouiller"),
+          ("pkill orca", "Système", "Lecteur d'écran"),
+          ("volumeosd up", "Son et média", "Monter le volume"),
+          ("volumeosd down", "Son et média", "Baisser le volume"),
+          ("volumeosd mute", "Son et média", "Couper le son"),
+          ("wpctl set-mute @DEFAULT_AUDIO_SOURCE@", "Son et média", "Couper le micro"),
+          ("playerctl play-pause", "Son et média", "Lecture / pause"),
+          ("playerctl stop", "Son et média", "Arrêter la lecture"),
+          ("playerctl previous", "Son et média", "Piste précédente"),
+          ("playerctl next", "Son et média", "Piste suivante"),
+          ("brightnessctl --class=backlight set +", "Système", "Augmenter la luminosité"),
+          ("brightnessctl", "Système", "Baisser la luminosité")]
+ACTIONS = {
+    "close-window": ("Fenêtres", "Fermer la fenêtre"),
+    "focus-column-left": ("Fenêtres", "Aller à la colonne de gauche"),
+    "focus-column-right": ("Fenêtres", "Aller à la colonne de droite"),
+    "focus-window-up": ("Fenêtres", "Aller à la fenêtre du dessus"),
+    "focus-window-down": ("Fenêtres", "Aller à la fenêtre du dessous"),
+    "focus-column-first": ("Fenêtres", "Aller à la première colonne"),
+    "focus-column-last": ("Fenêtres", "Aller à la dernière colonne"),
+    "toggle-window-floating": ("Fenêtres", "Fenêtre flottante oui / non"),
+    "switch-focus-between-floating-and-tiling": ("Fenêtres", "Passer des flottantes aux autres"),
+    "toggle-column-tabbed-display": ("Fenêtres", "Colonne en onglets"),
+    "move-column-left": ("Déplacer", "Déplacer la colonne à gauche"),
+    "move-column-right": ("Déplacer", "Déplacer la colonne à droite"),
+    "move-window-up": ("Déplacer", "Monter la fenêtre"),
+    "move-window-down": ("Déplacer", "Descendre la fenêtre"),
+    "move-column-to-first": ("Déplacer", "Colonne au début"),
+    "move-column-to-last": ("Déplacer", "Colonne à la fin"),
+    "consume-or-expel-window-left": ("Déplacer", "Fusionner / sortir vers la gauche"),
+    "consume-or-expel-window-right": ("Déplacer", "Fusionner / sortir vers la droite"),
+    "consume-window-into-column": ("Déplacer", "Ajouter la fenêtre voisine à la colonne"),
+    "expel-window-from-column": ("Déplacer", "Sortir la fenêtre de la colonne"),
+    "center-column": ("Déplacer", "Centrer la colonne"),
+    "center-visible-columns": ("Déplacer", "Centrer les colonnes visibles"),
+    "switch-preset-column-width": ("Taille", "Changer de largeur prédéfinie"),
+    "switch-preset-window-height": ("Taille", "Changer de hauteur prédéfinie"),
+    "reset-window-height": ("Taille", "Hauteur par défaut"),
+    "maximize-column": ("Taille", "Maximiser la colonne"),
+    "fullscreen-window": ("Taille", "Plein écran"),
+    "expand-column-to-available-width": ("Taille", "Occuper la largeur libre"),
+    "set-column-width": ("Taille", "Largeur de colonne"),
+    "set-window-height": ("Taille", "Hauteur de fenêtre"),
+    "toggle-overview": ("Bureaux", "Vue d'ensemble"),
+    "focus-workspace-down": ("Bureaux", "Bureau suivant"),
+    "focus-workspace-up": ("Bureaux", "Bureau précédent"),
+    "focus-workspace": ("Bureaux", "Aller au bureau"),
+    "move-column-to-workspace-down": ("Bureaux", "Envoyer la colonne au bureau suivant"),
+    "move-column-to-workspace-up": ("Bureaux", "Envoyer la colonne au bureau précédent"),
+    "move-column-to-workspace": ("Bureaux", "Envoyer la colonne au bureau"),
+    "move-workspace-down": ("Bureaux", "Descendre le bureau dans la liste"),
+    "move-workspace-up": ("Bureaux", "Monter le bureau dans la liste"),
+    "focus-monitor-left": ("Écrans", "Aller à l'écran de gauche"),
+    "focus-monitor-right": ("Écrans", "Aller à l'écran de droite"),
+    "focus-monitor-up": ("Écrans", "Aller à l'écran du haut"),
+    "focus-monitor-down": ("Écrans", "Aller à l'écran du bas"),
+    "move-column-to-monitor-left": ("Écrans", "Envoyer la colonne à l'écran de gauche"),
+    "move-column-to-monitor-right": ("Écrans", "Envoyer la colonne à l'écran de droite"),
+    "move-column-to-monitor-up": ("Écrans", "Envoyer la colonne à l'écran du haut"),
+    "move-column-to-monitor-down": ("Écrans", "Envoyer la colonne à l'écran du bas"),
+    "power-off-monitors": ("Écrans", "Éteindre l'écran"),
+    "screenshot": ("Système", "Capture d'une zone"),
+    "screenshot-window": ("Système", "Capture de la fenêtre"),
+    "show-hotkey-overlay": ("Système", "Aide-mémoire de niri"),
+    "toggle-keyboard-shortcuts-inhibit": ("Système", "Laisser les raccourcis à l'application"),
+    "quit": ("Système", "Quitter la session")}
+STRING = r'"(?:\\.|[^"\\])*"'
+BIND = re.compile(rf'([\w+]+)((?:\s+[\w-]+=(?:{STRING}|[\w.]+))*)\s*\{{((?:{STRING}|[^"}}])*)\}}')
+
+
+def describe(props, action):
+    name, _, rest = action.partition(" ")
+    args = [a[1:-1] for a in re.findall(STRING, rest)]
+    if name in ("spawn", "spawn-sh"):
+        cmd = " ".join(args).removeprefix("sh -c ")
+        short = re.sub(r"^\S*/", "", cmd)
+        for prefix, cat, desc in SPAWNS:
+            if short.startswith(prefix):
+                return cat, desc
+        title = re.search(rf"hotkey-overlay-title=({STRING})", props)
+        return "Applications", title[1][1:-1] if title else short
+    cat, desc = ACTIONS.get(name, ("Système", name.replace("-", " ").capitalize()))
+    if args:
+        desc += " " + args[0]
+    elif rest.strip().isdigit():
+        desc += " " + rest.strip()
+    return cat, desc
+
+
+def shortcuts():
+    """Raccourcis lus dans la config niri, groupés ; les touches d'une même action sont réunies."""
+    text = re.sub(r"(?m)^\s*//.*$", "", open(NIRI_CONF).read())
+    block = re.search(r"(?ms)^binds\s*\{(.*?)^\}", text)
+    found = {}
+    for combo, props, action in BIND.findall(block[1] if block else ""):
+        cat, desc = describe(props, action.strip().rstrip(";").strip())
+        keys = " ".join(KEY_NAMES.get(k, k) for k in combo.split("+"))
+        # Bureaux 1 à 9 : une seule ligne
+        if re.search(r"bureau \d$", desc) and keys[-1].isdigit():
+            keys, desc = keys[:-1] + "1…9", desc[:-1] + "1…9"
+        known = found.setdefault(cat, {}).setdefault(desc, [])
+        if keys not in known:
+            known.append(keys)
+    items = {c: [{"desc": d, "key": k[0], "keys": "\n".join(k)} for d, k in found[c].items()]
+             for c in CATEGORIES if c in found}
+    columns = [[c for c in col if c in items] for col in POSTER]
+    return {"cats": list(items), "items": items, "columns": [col for col in columns if col]}
+
+
+# ---- eww ----
+def eww_set(var, value):
+    run(*EWW, "update", f"{var}={value}")
+
+
+def refresh():
+    eww_set("ctl", fresh_state())
+
+
+def fresh_state():
+    out = json.dumps(state(), ensure_ascii=False)
+    with open(CACHE + ".tmp", "w") as f:
+        f.write(out)
+    os.replace(CACHE + ".tmp", CACHE)
+    return out
+
+
+def polled_state():
+    """Bureau caché par une fenêtre et panneau fermé : inutile de tout relire, on rend le dernier état."""
+    spaces = run_json("niri", "msg", "--json", "workspaces")
+    if spaces and all(w["active_window_id"] for w in spaces if w["is_active"]) and not is_open():
+        try:
+            return open(CACHE).read()
+        except OSError:
+            pass
+    return fresh_state()
+
+
+def is_open(window="control"):
+    return f"{window}: {window}" in run(*EWW, "active-windows")[1].splitlines()
+
+
+def close():
+    opened = [w for w in ("control", "keys", "control-scrim") if is_open(w)]
+    if opened:
+        run(*EWW, "close", *opened)
+
+
+def keys():
+    was_open = is_open("keys")
+    close()
+    if not was_open:
+        run(*EWW, "open", "keys")
+
+
+def toggle():
+    was_open = is_open()
+    close()
+    if not was_open:
+        # État à jour avant l'ouverture : le panneau s'affiche complet du premier coup
+        eww_set("ctl", fresh_state())
+        # Le voile d'abord : il doit rester sous le panneau
+        run(*EWW, "open", "control-scrim")
+        run(*EWW, "open", "control")
+
+
+def launch(what):
+    cmds = {
+        "screenshot": "niri msg action screenshot",
+        "picker": 'c=$(hyprpicker -a) && [ -n "$c" ] && notify-send -a control-center "Couleur copiée" "$c"',
+        "lock": "swaylock; pkill -USR1 -f '/.local/bin/(ares-wallpaper|nocta-eye)'",
+        "power": '"$HOME/.local/bin/powermenu"',
+        "bluetooth": "blueman-manager",
+        "audio": "pavucontrol",
+    }
+    close()
+    time.sleep(0.25)  # le panneau ne doit pas figurer sur la capture
+    os.execvp("sh", ["sh", "-c", cmds[what]])
+
+
+def main():
+    args = sys.argv[1:]
+    cmd, arg = (args + ["", ""])[:2]
+    if cmd == "state":
+        print(polled_state())
+        return
+    if cmd == "shortcuts":
+        print(json.dumps(shortcuts(), ensure_ascii=False))
+        return
+    if cmd in ("toggle", "close", "keys"):
+        globals()[cmd]()
+        return
+    if cmd not in ("bt-power", "bt-device", "bt-headset", "bt-scan", "profile", "sink",
+                   "mute", "mic", "dnd", "run", "codec", "ldac", "autoswitch"):
+        sys.exit(__doc__)
+    if cmd == "ldac" and arg not in LDAC_LEVELS:
+        sys.exit(__doc__)
+    detach()
+    if cmd == "run":
+        launch(arg)
+    elif cmd == "bt-power":
+        bt_power()
+    elif cmd in ("bt-device", "bt-headset"):
+        if cmd == "bt-headset" and not bluetooth()["on"]:
+            bt_power()
+            time.sleep(1)
+        dev = find_device(arg or None)
+        if dev:
+            bt_device(dev)
+        else:
+            notify("Bluetooth", "Appareil introuvable")
+    elif cmd == "bt-scan":
+        scan = subprocess.Popen(["bluetoothctl", "--timeout", "20", "scan", "on"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        time.sleep(0.5)
+        refresh()
+        scan.wait()
+    elif cmd == "profile":
+        if not run("powerprofilesctl", "set", arg)[0]:
+            notify("Profil refusé", arg)
+    elif cmd == "sink":
+        run("pactl", "set-default-sink", arg)
+    elif cmd == "codec":
+        if not run("pactl", "set-card-profile", arg, args[2] if len(args) > 2 else "")[0]:
+            notify("Codec refusé", "Le casque n'a pas accepté ce codec")
+        time.sleep(1.5)  # la sortie audio est recréée
+    elif cmd == "ldac":
+        set_ldac(arg)
+    elif cmd == "autoswitch":
+        run("wpctl", "settings", "--save", AUTOSWITCH, "false" if autoswitch() else "true")
+    elif cmd == "mute":
+        run("wpctl", "set-mute", "@DEFAULT_SINK@", "toggle")
+    elif cmd == "mic":
+        run("wpctl", "set-mute", "@DEFAULT_SOURCE@", "toggle")
+    elif cmd == "dnd":
+        run("makoctl", "mode", "-t", "do-not-disturb")
+    refresh()
+
+
+main()
