@@ -35,6 +35,8 @@ PKGS_REPO=(
 PKGS_AUR=(
     eww awww linux-wallpaperengine-git bibata-cursor-theme-bin
 )
+# Codec Bluetooth LHDC v5 pour PipeWire (compilé depuis les sources, donc installé à part)
+PKG_LHDC=pipewire-lhdc-meta
 
 # ── Affichage ──────────────────────────────────────────────────
 c_amber=$'\e[38;2;240;178;122m'; c_lav=$'\e[38;2;184;164;240m'
@@ -83,7 +85,19 @@ if (( INSTALL_PACKAGES )); then
         info "AUR via $helper : ${PKGS_AUR[*]}"
         run "$helper" -S --needed --noconfirm "${PKGS_AUR[@]}"
     else
-        warn "aucun assistant AUR (paru ou yay) : installe à la main ${PKGS_AUR[*]}"
+        warn "aucun assistant AUR (paru ou yay) : installe à la main ${PKGS_AUR[*]} $PKG_LHDC"
+    fi
+
+    # Facultatif : un échec de compilation ne doit pas arrêter l'installation
+    if pacman -Q "$PKG_LHDC" >/dev/null 2>&1; then
+        ok "codec LHDC v5 déjà installé"
+    elif [[ -n "$helper" ]]; then
+        info "codec LHDC v5 : $PKG_LHDC (compilation de PipeWire, quelques minutes)"
+        if run "$helper" -S --needed --noconfirm "$PKG_LHDC"; then
+            ok "codec LHDC v5 installé, actif à la prochaine session"
+        else
+            warn "codec LHDC v5 non installé : les autres codecs fonctionnent, réessaie avec « $helper -S $PKG_LHDC »"
+        fi
     fi
     ok "paquets installés"
 fi
@@ -185,12 +199,15 @@ fi
 # Appliquer tout de suite dans la session niri en cours : fond d'écran et widgets eww
 if pgrep -x niri >/dev/null && (( ! DRY_RUN )); then
     pkill -x linux-wallpaper 2>/dev/null || true
-    pkill -f "/.local/bin/ares-wallpaper" 2>/dev/null || true
+    # nocta-eye : l'ancien fond, s'il tourne encore d'une version précédente
+    pkill -f "/.local/bin/(ares-wallpaper|nocta-eye)" 2>/dev/null || true
+    pkill -f "/.local/bin/we-watch" 2>/dev/null || true
     for _ in 1 2 3 4 5 6; do
-        pgrep -x linux-wallpaper >/dev/null || pgrep -f "/.local/bin/ares-wallpaper" >/dev/null || break
+        pgrep -x linux-wallpaper >/dev/null || pgrep -f "/.local/bin/(ares-wallpaper|nocta-eye)" >/dev/null || break
         sleep 0.5
     done
     setsid "$HOME/.local/bin/we-start" >/dev/null 2>&1 < /dev/null &
+    setsid "$HOME/.local/bin/we-watch" >/dev/null 2>&1 < /dev/null &
     ok "fond d'écran relancé"
     if command -v eww >/dev/null && eww ping >/dev/null 2>&1; then
         eww reload >/dev/null 2>&1 && ok "widgets eww rechargés" || warn "eww reload a échoué"
@@ -217,5 +234,5 @@ step "Terminé"
 if pgrep -x niri >/dev/null && (( ! DRY_RUN )); then
     niri validate >/dev/null 2>&1 && ok "config niri valide (rechargée automatiquement)" || warn "niri signale une erreur : lance « niri validate »"
 fi
-info "Fond d'écran : Nocta Œil par défaut ; Mod+B pour choisir un fond Wallpaper Engine (Steam et le jeu requis)"
+info "Fond d'écran : L'Œil d'Arès par défaut ; Mod+B pour choisir un fond Wallpaper Engine (Steam et le jeu requis)"
 info "Dans un nouveau terminal, tape « aide » pour la liste des commandes du shell"

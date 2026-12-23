@@ -14,7 +14,7 @@ cd Niri-Setup
 
 The script:
 
-1. installs the packages from the official repos, then the AUR ones (`eww`, `awww`, `linux-wallpaperengine-git`, `bibata-cursor-theme-bin`) through `paru` or `yay`;
+1. installs the packages from the official repos, then the AUR ones (`eww`, `awww`, `linux-wallpaperengine-git`, `bibata-cursor-theme-bin`) through `paru` or `yay`, and the LHDC v5 Bluetooth codec (`pipewire-lhdc-meta`, built from source; if it fails, the rest still installs);
 2. copies `.config` and `.local` into your home folder, after backing up every file it replaces to `~/.niri-setup-backup/<date>/`. Broken symlinks left by old dotfiles are replaced too;
 3. adapts the paths in the niri config to your home folder;
 4. adds the Braise palette to `kitty.conf` without overwriting it;
@@ -57,7 +57,8 @@ palettes. Volume is a graduated dial with a needle to drag.
   sample rate, limited to what the headset announces, and whether apps may switch it to low-quality call mode.
   WirePlumber only reads bitrate and rate at startup, so changing them reconnects the headset (about 5 s). They are
   kept in `~/.config/wireplumber/wireplumber.conf.d/60-bluetooth-quality.conf` and
-  `~/.config/pipewire/pipewire.conf.d/60-bluetooth-rate.conf`. LHDC needs `pipewire-lhdc-meta` (AUR).
+  `~/.config/pipewire/pipewire.conf.d/60-bluetooth-rate.conf`. LHDC comes from
+  `pipewire-lhdc-meta` (AUR), installed by `install.sh`.
 - **Earbuds**: left and right battery levels for Qualcomm GAIA v3 earbuds (tested on the Moondrop EVO 2), read every
   5 minutes.
 - **Notifications**: mako hides them after 6 seconds, except urgent ones.
