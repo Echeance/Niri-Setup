@@ -190,8 +190,11 @@ def raw_devices():
 
 
 def bt_power():
-    if bluetooth()["on"]:
+    state = bluetooth()
+    if state["on"]:
         run("bluetoothctl", "power", "off")
+        if any(d["audio"] and d["connected"] for d in state["devices"]):
+            restore_sink()
     else:
         run("rfkill", "unblock", "bluetooth")
         time.sleep(0.5)

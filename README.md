@@ -52,7 +52,7 @@ by the lettering (active is bright italic, inactive is dimmed), with a single em
 
 - **On the desktop**: time top left, batteries top right; along the bottom, a scrollable shortcut index by category,
   then Bluetooth, power and sound. Everything sits below the windows and is clickable.
-- **Bluetooth**: connect, disconnect, scan and pair. With a headset connected: codec, bitrate (LHDC v5, LDAC, AAC) and
+- **Bluetooth**: turn it on or off, connect, disconnect, scan and pair. With a headset connected: codec, bitrate (LHDC v5, LDAC, AAC) and
   sample rate, limited to what the headset announces, and whether apps may switch it to low-quality call mode.
   WirePlumber only reads bitrate and rate at startup, so changing them reconnects the headset (about 5 s). They are
   kept in `~/.config/wireplumber/wireplumber.conf.d/60-bluetooth-quality.conf` and

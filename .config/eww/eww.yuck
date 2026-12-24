@@ -110,10 +110,12 @@
           (term :cmd "autoswitch" :on {!ctl.headset.autoswitch}
                 :tip "Empêche les applis de basculer le casque en mode appel, de qualité bien moindre"
                 :text {ctl.headset.autoswitch ? "Mode appel autorisé" : "Mode appel bloqué"})))
-      (box :orientation "h" :space-evenly false :spacing 16 :class "after" :visible {full && ctl.bt.on}
-        (term :text {ctl.bt.scanning ? "Recherche…" : "Rechercher"} :cmd "bt-scan" :on {ctl.bt.scanning})
-        (term :text "Réglages" :cmd "run bluetooth")
-        (term :text "Éteindre" :cmd "bt-power")))))
+      (box :orientation "h" :space-evenly false :spacing 16 :class "after" :visible {ctl.bt.on}
+        (box :visible full
+          (term :text {ctl.bt.scanning ? "Recherche…" : "Rechercher"} :cmd "bt-scan" :on {ctl.bt.scanning}))
+        (box :visible full
+          (term :text "Réglages" :cmd "run bluetooth"))
+        (term :text "Couper le Bluetooth" :cmd "bt-power" :tip "Déconnecte aussi les appareils connectés")))))
 
 ;; ---- Puissance ----
 (defwidget power []
