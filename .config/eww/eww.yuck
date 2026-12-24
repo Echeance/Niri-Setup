@@ -39,9 +39,10 @@
       (box :orientation "h" :space-evenly false :spacing 14 :halign "end"
         (label :class "small" :valign "center" :show-truncated false
                :text {b.charging ? "${b.name}, en charge" : b.name})
-        ;; Écouteurs : gauche puis droite
+        ;; Écouteurs : gauche puis droite ; 0 = écouteur qui ne répond plus (rangé ou éteint), pas batterie vide
         (for n in {arraylength(b.levels) == 2 ? b.levels : "[${b.pct}]"}
-          (label :class "figure ${n < 20 ? "alert" : ""}" :show-truncated false :text n))))))
+          (label :class "figure ${n == 0 && arraylength(b.levels) == 2 ? "muted" : n < 20 ? "alert" : ""}" :show-truncated false
+                 :text {n == 0 && arraylength(b.levels) == 2 ? "–" : n}))))))
 
 (defwindow battery
   :monitor 0
@@ -80,7 +81,7 @@
               (label :class "device-name" :halign "start" :limit-width 20 :text {d.name})
               (box :orientation "h" :space-evenly false :spacing 14
                 (label :class "small" :text {bt_busy == d.mac ? "Un instant…" :
-                  d.connected ? (arraylength(d.levels) == 2 ? "Gauche ${d.levels[0]} %   Droite ${d.levels[1]} %" :
+                  d.connected ? (arraylength(d.levels) == 2 ? "Gauche${d.levels[0] == 0 ? " : rangé ou éteint" : " ${d.levels[0]} %"}   Droite${d.levels[1] == 0 ? " : rangé ou éteint" : " ${d.levels[1]} %"}" :
                                  d.battery >= 0 ? "Connecté, ${d.battery} %" : "Connecté") :
                   d.paired ? "Hors ligne" : "À portée"})
                 (label :class "small do" :visible {bt_busy != d.mac}

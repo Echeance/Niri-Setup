@@ -51,6 +51,7 @@ $rest: rgba($ink, 0.45);
 .clock-time { font-family: $serif; font-weight: 300; font-size: 104px; color: $ink; margin: -22px 0 6px -5px; }
 .figure { font-family: $serif; font-weight: 300; font-size: 30px; color: $ink; }
 .figure.alert { color: $ember; }
+.figure.muted { color: rgba($ink, 0.35); }
 .after { margin-top: 14px; }
 
 .word { font-family: $serif; font-weight: 300; font-size: 32px; color: $rest; margin-bottom: -2px; }
